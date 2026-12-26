@@ -1,5 +1,5 @@
 App(
-    appid="sniff",
+    appid="nfc_sniff",
     name="NFC Sniff",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="sniff_app",
@@ -8,5 +8,5 @@ App(
     fap_category="NFC",
     fap_version="0.23",
     fap_author="zinong",
-    fap_description="Stage 23: allocation planning and fast card edge handoff",
+    fap_description="A Flipper Zero app for sniffing ISO/IEC 14443-A traffic",
 )
