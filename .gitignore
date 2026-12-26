@@ -1,0 +1,19 @@
+# Local development history, documentation, tests and tools
+/local/
+/tests/
+/tools/
+
+# Generated application binaries and build products
+/build/
+/dist/
+*.fap
+*.elf
+*.o
+*.d
+*.map
+*.su
+
+# OS and Python caches
+.DS_Store
+__pycache__/
+*.py[cod]

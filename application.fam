@@ -1,0 +1,12 @@
+App(
+    appid="sniff",
+    name="NFC Sniff",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="sniff_app",
+    stack_size=2048,
+    sources=["sniff.c", "sniff_capture.c", "sniff_decode.c", "sniff_stream.c", "sniff_metrics.c", "sniff_incremental.c", "sniff_memory.c"],
+    fap_category="NFC",
+    fap_version="0.23",
+    fap_author="zinong",
+    fap_description="Stage 23: allocation planning and fast card edge handoff",
+)
