@@ -5,6 +5,7 @@
 #include <furi.h>
 #include <gui/gui.h>
 #include <gui/modules/submenu.h>
+#include <gui/modules/widget.h>
 #include <gui/scene_manager.h>
 #include <gui/view_dispatcher.h>
 #include <stdio.h>
@@ -43,7 +44,7 @@ struct SniffUi {
     SceneManager* scenes;
     Submenu* menu; /* shared by both menu scenes */
     View* capture;
-    View* about;
+    Widget* about;
     bool low_memory;
 };
 
@@ -88,12 +89,36 @@ static void sniff_draw_capture(Canvas* canvas, void* model_ptr) {
     }
 }
 
-static void sniff_draw_about(Canvas* canvas, void* model) {
-    UNUSED(model);
-    canvas_clear(canvas);
-    canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str_aligned(canvas, 64, 8, AlignCenter, AlignCenter, "About");
-}
+/* The README text. The scroll element cuts lines anywhere, so these are broken
+ * between words to fit its 124 pixels. "\e#" is bold, "\e*" monospace. */
+static const char sniff_about_text[] = "\e#NFC Sniff V" FAP_VERSION "\n"
+                                       "\e*What it does\n"
+                                       "NFC Sniff eavesdrops the\n"
+                                       "conversation between a\n"
+                                       "reader and a tag without\n"
+                                       "participating in it. Start it,\n"
+                                       "hold the Flipper Zero near the\n"
+                                       "two, and press OK when the\n"
+                                       "reader and the tag are done.\n"
+                                       "It saves the trace into a .txt\n"
+                                       "file.\n"
+                                       "It currently supports ISO\n"
+                                       "14443A at the standard 106\n"
+                                       "kbit/s. Please leave pin 5 on\n"
+                                       "the Flipper's header\n"
+                                       "disconnected while sniffing,\n"
+                                       "because the app uses it\n"
+                                       "internally.\n"
+                                       "\n"
+                                       "\e*Credit\n"
+                                       "This app is largely inspired by\n"
+                                       "the work of @noproto and\n"
+                                       "@soeinova in the Fantasi\n"
+                                       "firmware. This repo is more of\n"
+                                       "a fork of their first\n"
+                                       "implementation of NFC\n"
+                                       "sniffing on Flipper Zero, with\n"
+                                       "some tweaks here and there.";
 
 static SniffState sniff_ui_get_state(SniffUi* ui) {
     SniffState state;
@@ -171,7 +196,14 @@ static void sniff_scene_capture_enter(void* context) {
 
 static void sniff_scene_about_enter(void* context) {
     SniffUi* ui = context;
+    widget_add_text_scroll_element(ui->about, 0, 0, 128, 64, sniff_about_text);
     view_dispatcher_switch_to_view(ui->views, SniffViewAbout);
+}
+
+/* Gives the text's memory back while the user is elsewhere. */
+static void sniff_scene_about_exit(void* context) {
+    SniffUi* ui = context;
+    widget_reset(ui->about);
 }
 
 static bool sniff_scene_no_event(void* context, SceneManagerEvent event) {
@@ -198,7 +230,7 @@ static const AppSceneOnExitCallback sniff_on_exit[SniffSceneCount] = {
     [SniffSceneStart] = sniff_scene_menu_exit,
     [SniffSceneProtocol] = sniff_scene_menu_exit,
     [SniffSceneCapture] = sniff_scene_no_exit,
-    [SniffSceneAbout] = sniff_scene_no_exit};
+    [SniffSceneAbout] = sniff_scene_about_exit};
 static const SceneManagerHandlers sniff_scenes = {
     .on_enter_handlers = sniff_on_enter,
     .on_event_handlers = sniff_on_event,
@@ -235,9 +267,8 @@ SniffUi* sniff_ui_alloc(const SniffUiActions* actions, void* context) {
     view_set_draw_callback(ui->capture, sniff_draw_capture);
     view_set_input_callback(ui->capture, sniff_input_capture);
     view_dispatcher_add_view(ui->views, SniffViewCapture, ui->capture);
-    ui->about = view_alloc();
-    view_set_draw_callback(ui->about, sniff_draw_about);
-    view_dispatcher_add_view(ui->views, SniffViewAbout, ui->about);
+    ui->about = widget_alloc();
+    view_dispatcher_add_view(ui->views, SniffViewAbout, widget_get_view(ui->about));
 
     ui->gui = furi_record_open(RECORD_GUI);
     view_dispatcher_attach_to_gui(ui->views, ui->gui, ViewDispatcherTypeFullscreen);
@@ -255,7 +286,7 @@ void sniff_ui_free(SniffUi* ui) {
     view_dispatcher_remove_view(ui->views, SniffViewAbout);
     submenu_free(ui->menu);
     view_free(ui->capture);
-    view_free(ui->about);
+    widget_free(ui->about);
     view_dispatcher_free(ui->views);
     scene_manager_free(ui->scenes);
     furi_record_close(RECORD_GUI);
