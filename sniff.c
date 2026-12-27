@@ -21,7 +21,7 @@
 #pragma GCC optimize("Os")
 #endif
 
-#define TAG "Sniff"
+#define TAG "NfcSniff"
 
 typedef enum {
     SniffPending,
@@ -477,7 +477,7 @@ static bool sniff_save_packed_report(SniffApp* app, Storage* storage, uint32_t s
     const int n = snprintf(
         text,
         sizeof(text),
-        "Sniff S47 packed capture; mode=continuous; native 2MHz decoder\n"
+        "NFC Sniff V48 packed capture; mode=continuous; native 2MHz decoder\n"
         "clock_hz=%u divider=%u sample_hz=%u first_sample=bit7\n"
         "bytes=%lu samples=%lu capacity_bytes=%lu transferred_bytes=%lu\n"
         "elapsed_cycles=%lu remaining=%lu dma_flags=%08lX spi_status_or=%08lX drained=%lu\n"
@@ -655,8 +655,11 @@ static void sniff_save(SniffApp* app) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     storage_common_mkdir(storage, APP_DATA_PATH(""));
     const uint32_t save_id = furi_get_tick();
-    /* A failed attempt has no waveform, but its checks are still evidence. */
-    const bool raw_ok = !app->raw_count || sniff_save_raw(app, storage, save_id);
+    /* The raw samples are only the last quarter second, mostly silence after a
+     * manual stop. Save them for debugging only: Settings > System > Debug. A
+     * failed attempt has none, but its report is still evidence. */
+    const bool save_raw = app->raw_count && furi_hal_rtc_is_flag_set(FuriHalRtcFlagDebug);
+    const bool raw_ok = !save_raw || sniff_save_raw(app, storage, save_id);
     const bool report_ok = sniff_save_packed_report(app, storage, save_id);
     furi_record_close(RECORD_STORAGE);
     sniff_ui_message(
@@ -715,7 +718,7 @@ int32_t sniff_app(void* context) {
     atomic_init(&app->stop_requested, false);
     app->commands = furi_message_queue_alloc(2, sizeof(SniffCommand));
     app->ui = sniff_ui_alloc(&actions, app);
-    app->worker = furi_thread_alloc_ex("SniffWorker", 4096, sniff_worker, app);
+    app->worker = furi_thread_alloc_ex("NfcSniffWorker", 4096, sniff_worker, app);
     /* After the UI has its memory, before any input is handled. */
     if(!sniff_reserve_memory(app))
         sniff_ui_low_memory(app->ui, app->allocation.ring_samples / 1024U);
