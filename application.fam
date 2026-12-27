@@ -6,7 +6,8 @@ App(
     stack_size=2048,
     sources=["sniff.c", "sniff_ui.c", "sniff_stream.c", "sniff_memory.c", "sniff_packed.c", "sniff_packed_decode.c"],
     fap_category="NFC",
-    fap_version="0.46",
+    fap_version="0.47",
+    fap_icon_assets="images",
     fap_author="Torron",
     fap_description="A Flipper Zero app for sniffing ISO/IEC 14443-A traffic",
 )
