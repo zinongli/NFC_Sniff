@@ -3,8 +3,12 @@
 #include "sniff_ring.h"
 #include <stdbool.h>
 
-enum { SniffMemoryRing, SniffMemoryLive, SniffMemoryWorkspace, SniffMemoryTrace,
-       SniffMemoryCount };
+enum {
+    SniffMemoryRing,
+    SniffMemoryLive,
+    SniffMemoryWorkspace,
+    SniffMemoryCount
+};
 
 typedef struct {
     size_t (*free_heap)(void*);
@@ -15,13 +19,14 @@ typedef struct {
 } SniffAllocator;
 
 typedef struct {
-    uint32_t initial_heap, initial_block, ring_heap, ring_block;
+    uint32_t initial_heap, initial_block;
     uint32_t final_heap, final_block, attempts, ring_samples;
-    uint8_t order[SniffMemoryCount];
 } SniffMemoryStats;
 
-/* Empty output on failure; caller owns all four blocks on success. All trial
+/* Empty output on failure; caller owns every block on success. All trial
  * allocations happen before NFC acquire and are rolled back before a retry. */
 bool sniff_memory_plan(
-    void* blocks[SniffMemoryCount], const size_t fixed[SniffMemoryCount],
-    const SniffAllocator* allocator, SniffMemoryStats* stats);
+    void* blocks[SniffMemoryCount],
+    const size_t fixed[SniffMemoryCount],
+    const SniffAllocator* allocator,
+    SniffMemoryStats* stats);
