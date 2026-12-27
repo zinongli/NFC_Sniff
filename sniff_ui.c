@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sniff_ui.h"
 #include "sniff_ring.h"
+#include "nfc_sniff_icons.h"
 #include <furi.h>
 #include <gui/gui.h>
 #include <gui/modules/submenu.h>
@@ -46,23 +47,6 @@ struct SniffUi {
     bool low_memory;
 };
 
-/* A fixed picture: nothing may redraw while a capture owns the SPI bus. */
-static void sniff_draw_recording(Canvas* canvas) {
-    canvas_draw_rframe(canvas, 4, 14, 24, 34, 3); /* reader */
-    canvas_draw_frame(canvas, 8, 19, 16, 9);
-    canvas_draw_rframe(canvas, 94, 20, 30, 21, 3); /* card */
-    canvas_draw_frame(canvas, 99, 26, 7, 6);
-    canvas_draw_str_aligned(canvas, 61, 9, AlignCenter, AlignCenter, "ISO 14443A");
-    for(unsigned i = 0; i < 3U; i++) {
-        const int32_t r = 6 + 5 * (int32_t)i;
-        /* Arcs opening away from each side, from short straight segments. */
-        canvas_draw_line(canvas, 30 + r, 31 - r / 2, 32 + r, 31);
-        canvas_draw_line(canvas, 32 + r, 31, 30 + r, 31 + r / 2);
-        canvas_draw_line(canvas, 91 - r, 31 - r / 2, 89 - r, 31);
-        canvas_draw_line(canvas, 89 - r, 31, 91 - r, 31 + r / 2);
-    }
-}
-
 static void sniff_draw_capture(Canvas* canvas, void* model_ptr) {
     const SniffModel* model = model_ptr;
     canvas_clear(canvas);
@@ -88,8 +72,11 @@ static void sniff_draw_capture(Canvas* canvas, void* model_ptr) {
         canvas_draw_str_aligned(canvas, 64, 32, AlignCenter, AlignCenter, "Please wait");
         break;
     case SniffRecording:
-        sniff_draw_recording(canvas);
-        canvas_draw_str_aligned(canvas, 64, 57, AlignCenter, AlignCenter, "Sniffing...  OK: stop");
+        /* A still picture: nothing may redraw while a capture owns the SPI bus. */
+        canvas_draw_icon(canvas, 0, 3, &I_RFIDDolphinReceive_97x61);
+        canvas_set_font(canvas, FontPrimary);
+        canvas_draw_str(canvas, 64, 44, "Press OK");
+        canvas_draw_str(canvas, 70, 56, "to stop");
         break;
     case SniffDone:
         canvas_draw_str_aligned(canvas, 64, 34, AlignCenter, AlignCenter, model->note);

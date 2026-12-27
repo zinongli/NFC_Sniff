@@ -6,6 +6,7 @@
 #include <furi/core/memmgr_heap.h>
 #include <furi_hal.h>
 #include <furi_hal_nfc.h>
+#include <dolphin/dolphin.h>
 #include <lib/drivers/st25r3916.h>
 #include <storage/storage.h>
 #include <stdio.h>
@@ -476,7 +477,7 @@ static bool sniff_save_packed_report(SniffApp* app, Storage* storage, uint32_t s
     const int n = snprintf(
         text,
         sizeof(text),
-        "Sniff S46 packed capture; mode=continuous; native 2MHz decoder\n"
+        "Sniff S47 packed capture; mode=continuous; native 2MHz decoder\n"
         "clock_hz=%u divider=%u sample_hz=%u first_sample=bit7\n"
         "bytes=%lu samples=%lu capacity_bytes=%lu transferred_bytes=%lu\n"
         "elapsed_cycles=%lu remaining=%lu dma_flags=%08lX spi_status_or=%08lX drained=%lu\n"
@@ -678,6 +679,7 @@ static int32_t sniff_worker(void* context) {
             const bool ok = sniff_round_trip(app);
             sniff_finish_trace(app);
             sniff_show_result(app, ok);
+            if(app->decoded) dolphin_deed(DolphinDeedNfcRead);
         }
         sniff_ui_state(app->ui, SniffDone);
     }
