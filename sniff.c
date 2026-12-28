@@ -165,7 +165,8 @@ static const struct {
     const char* name; /* in saved traces, like the Flipper's NFC files */
 } sniff_protocols[SniffProtocolCount] = {
     [SniffProtocol14443A] = {APP_ASSETS_PATH("plugins/nfc_sniff_14443a.fal"), "ISO14443-3A"},
-    [SniffProtocol15693] = {APP_ASSETS_PATH("plugins/nfc_sniff_15693.fal"), "ISO15693-3"}};
+    [SniffProtocol15693] = {APP_ASSETS_PATH("plugins/nfc_sniff_15693.fal"), "ISO15693-3"},
+    [SniffProtocolFelica] = {APP_ASSETS_PATH("plugins/nfc_sniff_felica.fal"), "FeliCa"}};
 
 static void sniff_release(SniffApp* app) {
     free(app->raw);

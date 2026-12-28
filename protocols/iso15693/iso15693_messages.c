@@ -26,7 +26,7 @@ static const char iso15693_names[] = "\x01"
                                      "\x23"
                                      "READ BLOCKS #\0"
                                      "\x24"
-                                     "WRITE BLOCKS #\0"
+                                     "WRITE BLKS #\0"
                                      "\x25"
                                      "SELECT\0"
                                      "\x26"
@@ -40,9 +40,9 @@ static const char iso15693_names[] = "\x01"
                                      "\x2A"
                                      "LOCK DSFID\0"
                                      "\x2B"
-                                     "GET SYSTEM INFO\0"
+                                     "GET SYS. INFO\0"
                                      "\x2C"
-                                     "GET SECURITY #\0"
+                                     "GET SEC. #\0"
                                      "\xA0"
                                      "INVENTORY READ\0"
                                      "\xA1"
@@ -66,11 +66,11 @@ static const char iso15693_names[] = "\x01"
                                      "\xB3"
                                      "SET PASSWORD\0"
                                      "\xB4"
-                                     "WRITE PASSWORD\0"
+                                     "WRITE PASSW.\0"
                                      "\xB5"
                                      "LOCK PASSWORD\0"
                                      "\xB6"
-                                     "PROTECT PAGE #\0"
+                                     "PROT. PAGE #\0"
                                      "\xB9"
                                      "DESTROY\0"
                                      "\xBA"
@@ -164,9 +164,9 @@ static const char* iclass_name(Iclass command, const SniffLogView* f) {
     case IclassCheck:
         return "CHECK";
     case IclassRead4:
-        return "READ 4 BLOCKS #";
+        return "READ 4 BLKS #";
     case IclassUpdate:
-        return "UPDATE BLOCK #";
+        return "UPDATE BLK #";
     case IclassReadCheck:
         return "READCHECK #";
     case IclassActAll:

@@ -6,6 +6,7 @@
 /* Each protocol is a plugin inside the app file, so only the chosen one takes memory:
  *   protocols/iso14443a/  decoder, message names and checksums
  *   protocols/iso15693/   the same for this protocol
+ *   protocols/felica/     and for this one
  *   protocols/plugin.c    the plugin side of this interface, built into each of them
  * The plugins know nothing of each other. The app calls the loaded one by the names in
  * sniff_packed_decode.h, sniff_names.h and sniff_stream.h: sniff_decoder.c passes those
