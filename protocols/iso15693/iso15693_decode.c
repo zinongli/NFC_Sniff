@@ -15,6 +15,7 @@
  * gives the data. Time is counted in slots of 9.44 us, one pause long.
  * Tag: a bit is two halves, one with 8 periods of the 424 kHz subcarrier and one quiet.
  * The half with more level changes decides. Slow replies are 4 times longer.
+ * iCLASS (PicoPass) cards talk the same way, but have commands of 1 or 2 bytes.
  * Not decoded: replies with two subcarriers, and a lone end of frame from the reader. */
 
 /* Durations in 1/256 of a 2 MHz sample. One slot is 128 periods of 13.56 MHz. */
@@ -25,7 +26,7 @@
 #define READER_TOLERANCE (6 * 256)
 #define PAUSE_LONGEST    48U /* nominal 19, about 25 at the receiver output */
 #define PAUSE_TOLERANCE  8U /* all pauses of a command are equally long */
-#define BURST_GAP        24U /* longer without a change: the subcarrier has stopped */
+#define BURST_GAP        22U /* longer without a change: the subcarrier has stopped */
 #define BURST_FOREIGN    12U /* changes in a row that no reader command contains */
 
 typedef enum {
@@ -189,8 +190,10 @@ static void reader_pause(SniffPackedStream* s, uint32_t at) {
 static void tag_start(SniffPackedStream* s, uint32_t quiet) {
     const uint32_t length = s->last - s->burst;
     for(uint32_t scale = 1; scale <= 4U; scale += 3U) {
-        if(length - (113U * scale - 13U) > 22U || s->burst_edges < 30U * scale ||
-           s->burst_gap < 30U || quiet - (38U * scale - 10U) > 20U)
+        /* After the burst of a real card the output changes once more, about 15 samples
+         * late: 126 samples and then 28 of silence instead of 109 and 39. */
+        if(length - (113U * scale - 13U) > 38U || s->burst_edges < 30U * scale ||
+           s->burst_gap < 30U || length + quiet - (151U * scale - 14U) > 28U)
             continue;
         message_start(s, StateTag, s->burst);
         s->half = HALF * scale;
@@ -198,9 +201,9 @@ static void tag_start(SniffPackedStream* s, uint32_t quiet) {
         s->second = 0;
         s->count[0] = s->count[1] = 0;
         s->origin = s->burst;
-        /* Centre the expected length on what was seen, then one half more: the
-         * quiet one of the 1 that ends the start of frame. */
-        s->next = (int32_t)length * 128 + s->half * 5 / 2;
+        /* The burst that begins now is the busy half of the 1 that ends the start of
+         * frame. */
+        s->next = (int32_t)(length + quiet) * 256;
     }
 }
 
