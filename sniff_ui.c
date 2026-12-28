@@ -266,14 +266,15 @@ static const char sniff_about_text[] = "\e#NFC Sniff V" FAP_VERSION "\n"
                                        "open again under Saved, or\n"
                                        "read as text on a computer.\n"
                                        "It currently supports ISO\n"
-                                       "14443A at the standard 106\n"
-                                       "kbit/s, ISO 15693\n"
-                                       "including iCLASS (PicoPass)\n"
-                                       "cards, and FeliCa. Please\n"
-                                       "leave pin 5 on the Flipper's\n"
-                                       "header disconnected while\n"
-                                       "sniffing, because the app\n"
-                                       "uses it internally.\n"
+                                       "14443A and ISO 14443B at\n"
+                                       "the standard 106 kbit/s,\n"
+                                       "ISO 15693 including iCLASS\n"
+                                       "(PicoPass) cards, and\n"
+                                       "FeliCa. Please leave pin 5\n"
+                                       "on the Flipper's header\n"
+                                       "disconnected while sniffing,\n"
+                                       "because the app uses it\n"
+                                       "internally.\n"
                                        "\n"
                                        "\e*Credit\n"
                                        "This app is largely inspired by\n"
@@ -413,6 +414,7 @@ static bool sniff_input_capture(InputEvent* event, void* context) {
 static const char* const sniff_menu_start[] = {"Sniff", "Saved", "About"};
 static const char* const sniff_menu_protocol[] = {
     [SniffProtocol14443A] = "ISO 14443A",
+    [SniffProtocol14443B] = "ISO 14443B",
     [SniffProtocol15693] = "ISO 15693",
     [SniffProtocolFelica] = "FeliCa"};
 
@@ -466,11 +468,16 @@ static void sniff_draw_menu(Canvas* canvas, void* model_ptr) {
     const char* const* items = model->protocol ? sniff_menu_protocol : sniff_menu_start;
     const size_t count = model->protocol ? COUNT_OF(sniff_menu_protocol) :
                                            COUNT_OF(sniff_menu_start);
-    for(size_t i = 0; i < count; i++) {
-        const int32_t y = model->protocol ? 17 + 16 * i : 23 + 14 * i;
+    /* Three fit. A longer list moves along, with a scrollbar, like a stock submenu. */
+    const size_t top = count > 3U && model->at ? MIN(model->at - 1U, count - 3U) : 0;
+    const bool scroll = count > 3U;
+    if(scroll) elements_scrollbar(canvas, model->at, count);
+    for(size_t i = top; i < top + 3U; i++) {
+        const int32_t row = i - top, y = model->protocol ? 17 + 16 * row : 23 + 14 * row;
         canvas_set_color(canvas, ColorBlack);
         if(i == model->at) {
-            elements_slightly_rounded_box(canvas, 0, y, 128, model->protocol ? 14 : 13);
+            elements_slightly_rounded_box(
+                canvas, 0, y, scroll ? 123 : 128, model->protocol ? 14 : 13);
             canvas_set_color(canvas, ColorWhite);
         }
         canvas_draw_str(canvas, 6, y + (model->protocol ? 11 : 10), items[i]);

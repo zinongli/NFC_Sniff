@@ -8,6 +8,7 @@
 /* In the order of the menu. */
 typedef enum {
     SniffProtocol14443A,
+    SniffProtocol14443B,
     SniffProtocol15693,
     SniffProtocolFelica,
     SniffProtocolCount

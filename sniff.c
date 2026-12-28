@@ -163,10 +163,19 @@ static bool sniff_reserve_memory(SniffApp* app) {
 static const struct {
     const char* plugin;
     const char* name; /* in saved traces, like the Flipper's NFC files */
+    /* Receiver filter (RX_CONF1) and gain (RX_CONF4). All but 14443B use the AM envelope
+     * settings from Fantasi's sniff_config. A 14443B reader holds a level for up to 11 bit
+     * times: with those, the filter's swing back after a change counts as a change too. */
+    uint8_t filter, gain;
 } sniff_protocols[SniffProtocolCount] = {
-    [SniffProtocol14443A] = {APP_ASSETS_PATH("plugins/nfc_sniff_14443a.fal"), "ISO14443-3A"},
-    [SniffProtocol15693] = {APP_ASSETS_PATH("plugins/nfc_sniff_15693.fal"), "ISO15693-3"},
-    [SniffProtocolFelica] = {APP_ASSETS_PATH("plugins/nfc_sniff_felica.fal"), "FeliCa"}};
+    [SniffProtocol14443A] =
+        {APP_ASSETS_PATH("plugins/nfc_sniff_14443a.fal"), "ISO14443-3A", 0x03, 0x00},
+    [SniffProtocol14443B] =
+        {APP_ASSETS_PATH("plugins/nfc_sniff_14443b.fal"), "ISO14443-3B", 0x01, 0x10},
+    [SniffProtocol15693] =
+        {APP_ASSETS_PATH("plugins/nfc_sniff_15693.fal"), "ISO15693-3", 0x03, 0x00},
+    [SniffProtocolFelica] =
+        {APP_ASSETS_PATH("plugins/nfc_sniff_felica.fal"), "FeliCa", 0x03, 0x00}};
 
 static void sniff_release(SniffApp* app) {
     free(app->raw);
@@ -264,12 +273,14 @@ static bool sniff_round_trip(SniffApp* app) {
             ST25R3916_REG_OP_CONTROL_en | ST25R3916_REG_OP_CONTROL_rx_en |
                 ST25R3916_REG_OP_CONTROL_en_fd_auto_efd);
         config_ok &= sniff_write_checked(ST25R3916_REG_MODE, ST25R3916_REG_MODE_om_iso14443a);
-        /* Passive AM-envelope settings from Fantasi's sniff_config. No RF TX. */
-        config_ok &= sniff_write_checked(ST25R3916_REG_RX_CONF1, 0x03);
+        /* Passive: no RF TX. */
+        config_ok &=
+            sniff_write_checked(ST25R3916_REG_RX_CONF1, sniff_protocols[app->protocol].filter);
         config_ok &=
             sniff_write_checked(ST25R3916_REG_RX_CONF2, ST25R3916_REG_RX_CONF2_amd_sel_mixer);
         config_ok &= sniff_write_checked(ST25R3916_REG_RX_CONF3, 0x78);
-        config_ok &= sniff_write_checked(ST25R3916_REG_RX_CONF4, 0x00);
+        config_ok &=
+            sniff_write_checked(ST25R3916_REG_RX_CONF4, sniff_protocols[app->protocol].gain);
         config_ok &= sniff_write_checked(ST25R3916_REG_AUX, ST25R3916_REG_AUX_dis_corr);
         config_ok &= sniff_write_checked(
             ST25R3916_REG_IO_CONF2,

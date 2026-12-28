@@ -231,6 +231,7 @@ SniffProtocol sniff_file_protocol(SniffFile* f) {
     /* The bytes of a message cannot spell this. */
     if(strstr(f->data, "\nProtocol: ISO15693")) return SniffProtocol15693;
     if(strstr(f->data, "\nProtocol: FeliCa")) return SniffProtocolFelica;
+    if(strstr(f->data, "\nProtocol: ISO14443-3B")) return SniffProtocol14443B;
     return SniffProtocol14443A;
 }
 
