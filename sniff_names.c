@@ -121,6 +121,25 @@ unsigned sniff_log_login_step(const SniffLog* log, size_t index, const SniffLogV
     return 0;
 }
 
+/* A card answers a command once. An unfinished fragment between a complete command
+ * and its complete, correct reply is not that answer, so most likely noise. It could
+ * still be a damaged repeat of the command: not labelled if it starts like it. */
+static bool sniff_is_noise(const SniffLog* log, size_t index, const SniffLogView* f) {
+    SniffLogView p;
+    size_t at = index;
+    do {
+        if(!sniff_log_get(log, ++at, &p)) return false;
+    } while(p.truncated);
+    if(p.direction != 'C' || (p.crc != SniffIntegrityMatch && p.bcc != SniffIntegrityMatch))
+        return false;
+    at = index;
+    do {
+        if(!at || !sniff_log_get(log, --at, &p)) return false;
+    } while(p.truncated);
+    return p.direction == 'R' && p.crc != SniffIntegrityDiff &&
+           (f->direction == 'C' || memcmp(f->data, p.data, f->size > 1 && p.size > 1 ? 2 : 1));
+}
+
 void sniff_log_title(
     const SniffLog* log,
     size_t index,
@@ -134,7 +153,7 @@ void sniff_log_title(
     if(f->direction == '!') {
         name = "CAPTURE GAP";
     } else if(f->truncated) {
-        name = "PARTIAL FRAME";
+        name = sniff_is_noise(log, index, f) ? "NOISE?" : "PARTIAL FRAME";
     } else if(step) {
         name = login[step - 1];
     } else if(f->direction == 'R') {
