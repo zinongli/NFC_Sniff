@@ -205,7 +205,8 @@ static void sniff_draw_capture(Canvas* canvas, void* model_ptr) {
             model->ring_kib,
             SNIFF_LIVE_RING_MIN / 1024U);
         canvas_draw_str(canvas, 0, 10, "Low memory");
-        canvas_draw_str(canvas, 0, 22, text);
+        canvas_draw_str(
+            canvas, 0, 22, model->ring_kib == SNIFF_UI_NO_DECODER ? "Decoder not loaded" : text);
         canvas_draw_str(canvas, 0, 36, "Restart the Flipper, then");
         canvas_draw_str(canvas, 0, 46, "open this app first.");
         canvas_draw_str(canvas, 0, 64, "Back:exit");
@@ -688,7 +689,7 @@ void sniff_ui_files(SniffUi* ui, const char (*names)[SNIFF_NAME_BYTES], size_t c
 
 void sniff_ui_buffer(SniffUi* ui, uint32_t ring_kib) {
     with_view_model(ui->menu, SniffMenuModel * model, { model->ring_kib = ring_kib; }, false);
-    ui->low_memory = ring_kib < SNIFF_LIVE_RING_MIN / 1024U;
+    ui->low_memory = ring_kib < SNIFF_LIVE_RING_MIN / 1024U || ring_kib == SNIFF_UI_NO_DECODER;
     if(!ui->low_memory) return;
     with_view_model(
         ui->capture,

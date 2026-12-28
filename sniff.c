@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdatomic.h>
 #include <string.h>
+#include "sniff_decoder.h"
 #include "sniff_file.h"
 #include "sniff_memory.h"
 #include "sniff_names.h"
@@ -623,8 +624,9 @@ int32_t sniff_app(void* context) {
     app->ui = sniff_ui_alloc(&actions, app);
     app->worker = furi_thread_alloc_ex("NfcSniffWorker", 4096, sniff_worker, app);
     /* After the UI has its memory, before any input is handled. */
-    sniff_reserve_memory(app);
-    sniff_ui_buffer(app->ui, app->allocation.ring_samples / 1024U);
+    void* decoder = sniff_decoder_load(APP_ASSETS_PATH("plugins/nfc_sniff_14443a.fal"));
+    if(decoder) sniff_reserve_memory(app);
+    sniff_ui_buffer(app->ui, decoder ? app->allocation.ring_samples / 1024U : SNIFF_UI_NO_DECODER);
     furi_thread_start(app->worker);
 
     sniff_ui_run(app->ui);
@@ -638,6 +640,7 @@ int32_t sniff_app(void* context) {
     free(app->raw); /* worker has stopped DMA and joined */
     free(app->workspace);
     free(app->log);
+    sniff_decoder_unload(decoder);
     sniff_ui_free(app->ui);
     furi_message_queue_free(app->commands);
     free(app);
