@@ -280,8 +280,9 @@ static const char sniff_about_text[] = "\e#NFC Sniff V" FAP_VERSION "\n"
                                        "firmware. This repo is more of\n"
                                        "a fork of their first\n"
                                        "implementation of NFC\n"
-                                       "sniffing on Flipper Zero, with\n"
-                                       "some tweaks here and there.";
+                                       "sniffing on Flipper Zero, ported\n"
+                                       "into a FAP with some tweaks\n"
+                                       "here and there.";
 
 static SniffState sniff_ui_get_state(SniffUi* ui) {
     SniffState state;
