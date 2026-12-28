@@ -3,6 +3,8 @@
 #include <limits.h>
 #include <string.h>
 
+/* ISO 14443A live decoder at 106 kbit/s: from samples to messages. */
+
 /* FBT debug FAPs default to -Og. The decoder has to keep up with live traffic,
  * so it is always optimized. */
 #if defined(__GNUC__) && !defined(__clang__)

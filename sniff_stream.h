@@ -56,7 +56,6 @@ _Static_assert(sizeof(SniffLog) == 24592, "A larger log takes memory from the ca
  * possible. Caller must check the DMA cursor again before consuming the copy. */
 void sniff_copy_samples(uint8_t* to, const volatile uint8_t* from, size_t count);
 
-uint16_t sniff_crc_a(const uint8_t* data, size_t size);
 uint16_t sniff_log_free(const SniffLog* log);
 /* Copies integrity results without revalidating frame context. True means the
  * record was stored, even when it used the final available bytes. A capacity
@@ -64,6 +63,10 @@ uint16_t sniff_log_free(const SniffLog* log);
 bool sniff_log_append_data(SniffLog* log, const SniffLogView* view);
 /* View pointers are valid only while the log is immutable. */
 bool sniff_log_get(const SniffLog* log, size_t index, SniffLogView* view);
-/* Post-capture pass. Updates only CRC/BCC result bits, preserving raw bytes,
+/* Changes only the CRC and BCC result of a message. */
+void sniff_log_mark(SniffLog* log, size_t index, SniffIntegrity crc, SniffIntegrity bcc);
+
+/* Different for each protocol, so it is in its plugin (protocols/).
+ * Post-capture pass. Updates only CRC/BCC result bits, preserving raw bytes,
  * parity markers, times, gap/partial flags and storage consumption. */
 bool sniff_log_validate(SniffLog* log);

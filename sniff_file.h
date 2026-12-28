@@ -42,9 +42,12 @@ bool sniff_file_close(SniffFile* f);
 void sniff_print(SniffFile* f, const char* format, ...) __attribute__((format(printf, 2, 3)));
 void sniff_print_trace(SniffFile* f, const SniffLog* log);
 
-/* Fills the log from a file. False if it is not a trace, or damaged. count is the number
+/* Fills the log from a file, for the protocol whose plugin is loaded. False if it is not a trace, or damaged. count is the number
  * of messages the file should have, ms the length of the recording. */
 bool sniff_file_read(SniffFile* f, SniffLog* log, uint32_t* count, uint32_t* ms);
+
+/* Which protocol an open trace is of. Uses the file up: open it again to read it. */
+SniffProtocol sniff_file_protocol(SniffFile* f);
 
 /* Names of the saved traces, last name (the newest) first. Returns how many. */
 size_t sniff_file_list(Storage* storage, char (*names)[SNIFF_NAME_BYTES], size_t max);

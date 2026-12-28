@@ -19,7 +19,7 @@ typedef struct SniffUi SniffUi;
 
 /* Called on the UI thread. None of them may block. */
 typedef struct {
-    void (*record)(void* context);
+    void (*record)(void* context, SniffProtocol protocol);
     void (*stop)(void* context); /* ask a running capture to end */
     void (*suggest)(void* context, char* name, size_t size); /* a name to save as */
     void (*save)(void* context, const char* name); /* the name stays until SniffDone */
@@ -42,8 +42,13 @@ void sniff_ui_message(
  * The log may only change while the state is SniffBusy or SniffRecording. */
 void sniff_ui_trace(SniffUi* ui, const SniffLog* log, const char* summary);
 /* Names of the saved traces. They must stay until the state is SniffBusy again. */
-void sniff_ui_files(SniffUi* ui, const char (*names)[SNIFF_NAME_BYTES], size_t count);
-/* Before sniff_ui_run(): the capture ring this launch got, for the menu title. Below
- * SNIFF_LIVE_RING_MIN the restart advice is shown instead of the menu. */
+void sniff_ui_files(
+    SniffUi* ui,
+    const char (*names)[SNIFF_NAME_BYTES],
+    size_t count,
+    size_t selected);
+/* The capture ring there is memory for, for the menu title. Below SNIFF_LIVE_RING_MIN
+ * the restart advice is shown instead, and the user can only leave. Call it before
+ * sniff_ui_run(), and again after a change while the state is SniffBusy. */
 #define SNIFF_UI_NO_DECODER 255U /* instead of a size: its plugin did not load */
 void sniff_ui_buffer(SniffUi* ui, uint32_t ring_kib);

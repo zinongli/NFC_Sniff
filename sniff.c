@@ -71,6 +71,9 @@ typedef struct {
     SniffNativeStats native_stats;
     SniffPackedStream* packed_stream;
     SniffPackedLiveStats packed_live;
+    void* decoder; /* the plugin of 'protocol' */
+    SniffProtocol protocol;
+    SniffProtocol wanted; /* to record, set before its command is sent */
     atomic_bool stop_requested;
 } SniffApp;
 
@@ -131,8 +134,9 @@ static void sniff_heap_release(void* pointer, void* context) {
     free(pointer);
 }
 
-/* Reserve all capture memory once, at launch, and keep it until exit: the ring
- * is known good before the user records and later captures cannot fragment it. */
+/* Reserve all capture memory at once, with the plugin, and keep both until another
+ * protocol is chosen: the ring is known good before the user records and later
+ * captures cannot fragment it. */
 static bool sniff_reserve_memory(SniffApp* app) {
     void* blocks[SniffMemoryCount];
     const size_t fixed[SniffMemoryCount] = {
@@ -156,6 +160,48 @@ static bool sniff_reserve_memory(SniffApp* app) {
     return true;
 }
 
+static const struct {
+    const char* plugin;
+    const char* name; /* in saved traces, like the Flipper's NFC files */
+} sniff_protocols[SniffProtocolCount] = {
+    [SniffProtocol14443A] = {APP_ASSETS_PATH("plugins/nfc_sniff_14443a.fal"), "ISO14443-3A"},
+    [SniffProtocol15693] = {APP_ASSETS_PATH("plugins/nfc_sniff_15693.fal"), "ISO15693-3"}};
+
+static void sniff_release(SniffApp* app) {
+    free(app->raw);
+    free(app->workspace);
+    free(app->log);
+    app->raw = app->workspace = NULL;
+    app->log = NULL;
+    app->raw_count = 0;
+    app->decoded = false;
+    sniff_decoder_unload(app->decoder);
+    app->decoder = NULL;
+}
+
+static bool sniff_load(SniffApp* app, SniffProtocol protocol) {
+    sniff_release(app);
+    app->protocol = protocol;
+    app->decoder = sniff_decoder_load(sniff_protocols[protocol].plugin);
+    const bool ok = app->decoder && sniff_reserve_memory(app);
+    sniff_ui_buffer(
+        app->ui, app->decoder ? app->allocation.ring_samples / 1024U : SNIFF_UI_NO_DECODER);
+    return ok;
+}
+
+/* Only one plugin and its buffer fit at a time. The screens must not use the log or the
+ * file names meanwhile: call this while they wait. After a failure the protocol from
+ * before is back, or in the worst case nothing: then app->raw is NULL. */
+static bool sniff_use(SniffApp* app, SniffProtocol protocol) {
+    const SniffProtocol before = app->protocol;
+    if(protocol == before) return true;
+    sniff_ui_trace(app->ui, NULL, "Not enough memory\nfor this protocol.");
+    sniff_ui_files(app->ui, NULL, 0, 0);
+    if(sniff_load(app, protocol)) return true;
+    sniff_load(app, before);
+    return false;
+}
+
 /* False after any failure, with the reason shown to the user. */
 static bool sniff_round_trip(SniffApp* app) {
     const FuriHalSpiBusHandle* spi = &furi_hal_spi_bus_handle_nfc;
@@ -172,6 +218,11 @@ static bool sniff_round_trip(SniffApp* app) {
     memset(&app->packed_live, 0, sizeof(app->packed_live));
     memset(&app->packed_stats, 0, sizeof(app->packed_stats));
     memset(&app->native_stats, 0, sizeof(app->native_stats));
+    if(!sniff_use(app, app->wanted)) {
+        if(app->log) memset(app->log, 0, sizeof(*app->log)); /* the failure can be saved */
+        sniff_ui_message(app->ui, "Can't sniff", "Restart the Flipper");
+        return false;
+    }
     memset(app->log, 0, sizeof(*app->log));
     app->packed_stream = sniff_packed_stream_init(
         app->workspace, SNIFF_PACKED_STREAM_WORK_BYTES, app->log, &app->native_stats);
@@ -398,10 +449,11 @@ static bool sniff_save_trace(SniffApp* app, Storage* storage, const char* name) 
         f,
         "Filetype: Flipper NFC sniff\nVersion: 1\n"
         "# Made by NFC Sniff V" FAP_VERSION "\n"
-        "Protocol: ISO14443-3A\nSaved: %s\nDuration ms: %lu\nData lost: %lu\nTraces: %u\n\n"
+        "Protocol: %s\nSaved: %s\nDuration ms: %lu\nData lost: %lu\nTraces: %u\n\n"
         "# R is the reader, T the tag, ! lost data. Start and end count half microseconds.\n"
         "# 00! has a wrong parity bit, 00 (7) only 7 bits, and ... means the rest is missing.\n"
         "# Trace   from |      Start |        End | Data\n",
+        sniff_protocols[app->protocol].name,
         date,
         (unsigned long)l->elapsed_ms,
         (unsigned long)l->overruns,
@@ -515,21 +567,34 @@ static bool sniff_save(SniffApp* app) {
 
 /* The names borrow the ring, which holds nothing worth keeping once the user is back
  * in the menu. A stock file browser could run out of the little memory left. */
-static void sniff_list(SniffApp* app) {
+static void sniff_list(SniffApp* app, size_t selected) {
     char(*names)[SNIFF_NAME_BYTES] = (void*)app->raw;
     app->raw_count = 0;
     app->decoded = false;
     Storage* storage = furi_record_open(RECORD_STORAGE);
     const size_t count = sniff_file_list(storage, names, app->ring_samples / SNIFF_NAME_BYTES);
     furi_record_close(RECORD_STORAGE);
-    sniff_ui_files(app->ui, names, count);
+    sniff_ui_files(app->ui, names, count, selected);
 }
 
 static void sniff_open(SniffApp* app) {
-    const char* name = (const char*)app->raw + app->file * SNIFF_NAME_BYTES;
+    char name[SNIFF_NAME_BYTES];
+    strlcpy(name, (const char*)app->raw + app->file * SNIFF_NAME_BYTES, sizeof(name));
     uint32_t count, ms;
     SniffFile f;
     Storage* storage = furi_record_open(RECORD_STORAGE);
+    sniff_file_open(&f, storage, name, SNIFF_FILE_EXTENSION, app->workspace, false);
+    const SniffProtocol protocol = sniff_file_protocol(&f);
+    sniff_file_close(&f);
+    if(protocol != app->protocol) {
+        const bool ready = sniff_use(app, protocol);
+        if(app->raw) sniff_list(app, app->file); /* the names were in the old ring */
+        if(!ready) {
+            furi_record_close(RECORD_STORAGE);
+            sniff_ui_message(app->ui, "Can't open", name);
+            return;
+        }
+    }
     sniff_file_open(&f, storage, name, SNIFF_FILE_EXTENSION, app->workspace, false);
     const bool ok = sniff_file_read(&f, app->log, &count, &ms);
     sniff_file_close(&f);
@@ -549,7 +614,7 @@ static int32_t sniff_worker(void* context) {
     while(furi_message_queue_get(app->commands, &command, FuriWaitForever) == FuriStatusOk) {
         if(command == SniffCommandQuit) break;
         if(command == SniffCommandList) {
-            sniff_list(app);
+            sniff_list(app, 0);
             sniff_ui_state(app->ui, SniffFiles);
             continue;
         }
@@ -563,10 +628,11 @@ static int32_t sniff_worker(void* context) {
         } else {
             const bool ok = sniff_round_trip(app);
             sniff_finish_trace(app);
-            sniff_show_result(app, ok);
+            /* If the plugin did not load, the reason is on the screen already. */
+            if(app->protocol == app->wanted) sniff_show_result(app, ok);
             if(app->decoded) dolphin_deed(DolphinDeedNfcRead);
         }
-        sniff_ui_state(app->ui, SniffDone);
+        sniff_ui_state(app->ui, app->raw ? SniffDone : SniffLowMemory);
     }
     return 0;
 }
@@ -576,8 +642,9 @@ static void sniff_command(SniffApp* app, SniffCommand command) {
     furi_message_queue_put(app->commands, &command, FuriWaitForever);
 }
 
-static void sniff_action_record(void* context) {
+static void sniff_action_record(void* context, SniffProtocol protocol) {
     SniffApp* app = context;
+    app->wanted = protocol;
     atomic_store_explicit(&app->stop_requested, false, memory_order_relaxed);
     sniff_command(app, SniffCommandRecord);
 }
@@ -624,9 +691,7 @@ int32_t sniff_app(void* context) {
     app->ui = sniff_ui_alloc(&actions, app);
     app->worker = furi_thread_alloc_ex("NfcSniffWorker", 4096, sniff_worker, app);
     /* After the UI has its memory, before any input is handled. */
-    void* decoder = sniff_decoder_load(APP_ASSETS_PATH("plugins/nfc_sniff_14443a.fal"));
-    if(decoder) sniff_reserve_memory(app);
-    sniff_ui_buffer(app->ui, decoder ? app->allocation.ring_samples / 1024U : SNIFF_UI_NO_DECODER);
+    sniff_load(app, SniffProtocol14443A);
     furi_thread_start(app->worker);
 
     sniff_ui_run(app->ui);
@@ -637,10 +702,7 @@ int32_t sniff_app(void* context) {
     sniff_command(app, SniffCommandQuit);
     furi_thread_join(app->worker);
     furi_thread_free(app->worker);
-    free(app->raw); /* worker has stopped DMA and joined */
-    free(app->workspace);
-    free(app->log);
-    sniff_decoder_unload(decoder);
+    sniff_release(app); /* worker has stopped DMA and joined */
     sniff_ui_free(app->ui);
     furi_message_queue_free(app->commands);
     free(app);

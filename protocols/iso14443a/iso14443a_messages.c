@@ -3,7 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Runs after the capture only: keep it small so the capture ring can be larger. */
+/* ISO 14443A: names and checksums of messages. Runs after the capture only: keep it small so
+ * the capture ring can be larger. */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("Os")
 #endif
@@ -11,7 +12,7 @@
 /* Entries: kind, command, frame size with CRC (0 = any), name. '#' in a name is
  * the byte after the command. Kinds: r = plain reader command, a = ISO 7816 APDU
  * by INS, d = DESFire command. */
-static const char sniff_names[] = "r\x30\x04"
+static const char iso14443a_names[] = "r\x30\x04"
                                   "READ #\0"
                                   "r\x3A\x05"
                                   "FAST READ #\0"
@@ -83,7 +84,7 @@ static const char sniff_names[] = "r\x30\x04"
                                   "AUTH EV2\0";
 
 static const char* sniff_name_find(char kind, uint8_t command, size_t size) {
-    for(const char* p = sniff_names; *p; p += 4U + strlen(p + 3)) {
+    for(const char* p = iso14443a_names; *p; p += 4U + strlen(p + 3)) {
         if(p[0] == kind && (uint8_t)p[1] == command && (!p[2] || (uint8_t)p[2] == size))
             return p + 3;
     }
@@ -218,4 +219,42 @@ void sniff_log_title(
             name + text + 1);
     else
         snprintf(title, SNIFF_TITLE_BYTES, "%s", name);
+}
+
+static uint16_t iso14443a_crc(const uint8_t* data, size_t size) {
+    uint16_t crc = 0x6363;
+    for(size_t i = 0; i < size; i++) {
+        uint8_t v = data[i] ^ (uint8_t)crc;
+        v ^= (uint8_t)(v << 4);
+        crc = (crc >> 8) ^ ((uint16_t)v << 8) ^ ((uint16_t)v << 3) ^ (v >> 4);
+    }
+    return crc;
+}
+
+bool sniff_log_validate(SniffLog* log) {
+    SniffLogView f, previous = {0};
+    for(size_t i = 0; i < log->count; i++) {
+        if(!sniff_log_get(log, i, &f)) return false;
+        SniffIntegrity crc = SniffIntegrityNA, bcc = SniffIntegrityNA;
+        if(!f.truncated && f.bits == f.size * 8U) {
+            if(f.direction == 'C' && f.size == 5 && previous.direction == 'R' &&
+               previous.size == 2 && previous.bits == 16 &&
+               (previous.data[0] == 0x93 || previous.data[0] == 0x95 ||
+                previous.data[0] == 0x97) &&
+               previous.data[1] == 0x20) {
+                bcc = (f.data[0] ^ f.data[1] ^ f.data[2] ^ f.data[3]) == f.data[4] ?
+                          SniffIntegrityMatch :
+                          SniffIntegrityDiff;
+            } else if(f.size >= 3) {
+                const uint16_t value = iso14443a_crc(f.data, f.size - 2);
+                crc = (uint8_t)value == f.data[f.size - 2] &&
+                              (uint8_t)(value >> 8) == f.data[f.size - 1] ?
+                          SniffIntegrityMatch :
+                          SniffIntegrityDiff;
+            }
+        }
+        sniff_log_mark(log, i, crc, bcc);
+        previous = f;
+    }
+    return true;
 }

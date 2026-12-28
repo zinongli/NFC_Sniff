@@ -169,16 +169,6 @@ bool sniff_log_append_data(SniffLog* log, const SniffLogView* f) {
     return true;
 }
 
-SNIFF_COLD uint16_t sniff_crc_a(const uint8_t* data, size_t size) {
-    uint16_t crc = 0x6363;
-    for(size_t i = 0; i < size; i++) {
-        uint8_t v = data[i] ^ (uint8_t)crc;
-        v ^= (uint8_t)(v << 4);
-        crc = (crc >> 8) ^ ((uint16_t)v << 8) ^ ((uint16_t)v << 3) ^ (v >> 4);
-    }
-    return crc;
-}
-
 SNIFF_COLD bool sniff_log_get(const SniffLog* log, size_t i, SniffLogView* v) {
     memset(v, 0, sizeof(*v));
     LogView p;
@@ -197,31 +187,8 @@ SNIFF_COLD bool sniff_log_get(const SniffLog* log, size_t i, SniffLogView* v) {
     return true;
 }
 
-SNIFF_COLD bool sniff_log_validate(SniffLog* log) {
-    SniffLogView f, previous = {0};
-    for(size_t i = 0; i < log->count; i++) {
-        if(!sniff_log_get(log, i, &f)) return false;
-        unsigned crc = 0, bcc = 0;
-        if(!f.truncated && f.bits == f.size * 8U) {
-            if(f.direction == 'C' && f.size == 5 && previous.direction == 'R' &&
-               previous.size == 2 && previous.bits == 16 &&
-               (previous.data[0] == 0x93 || previous.data[0] == 0x95 ||
-                previous.data[0] == 0x97) &&
-               previous.data[1] == 0x20) {
-                bcc = (f.data[0] ^ f.data[1] ^ f.data[2] ^ f.data[3]) == f.data[4] ?
-                          SniffIntegrityMatch :
-                          SniffIntegrityDiff;
-            } else if(f.size >= 3) {
-                const uint16_t value = sniff_crc_a(f.data, f.size - 2);
-                crc = (uint8_t)value == f.data[f.size - 2] &&
-                              (uint8_t)(value >> 8) == f.data[f.size - 1] ?
-                          SniffIntegrityMatch :
-                          SniffIntegrityDiff;
-            }
-        }
-        const uint16_t off = get16(log->data + SNIFF_LOG_BYTES - (i + 1U) * SNIFF_LOG_INDEX);
-        log->data[off] = (log->data[off] & ~0x78U) | (crc << 3) | (bcc << 5);
-        previous = f;
-    }
-    return true;
+SNIFF_COLD void sniff_log_mark(SniffLog* log, size_t i, SniffIntegrity crc, SniffIntegrity bcc) {
+    if(i >= log->count) return;
+    const uint16_t at = get16(log->data + SNIFF_LOG_BYTES - (i + 1U) * SNIFF_LOG_INDEX);
+    log->data[at] = (log->data[at] & ~0x78U) | (unsigned)crc << 3 | (unsigned)bcc << 5;
 }

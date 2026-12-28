@@ -226,6 +226,12 @@ bool sniff_file_read(SniffFile* f, SniffLog* log, uint32_t* count, uint32_t* ms)
     return sniff_log_validate(log);
 }
 
+SniffProtocol sniff_file_protocol(SniffFile* f) {
+    f->data[f->ok ? storage_file_read(f->file, f->data, SNIFF_FILE_BUFFER - 1U) : 0U] = 0;
+    /* The bytes of a message cannot spell this. */
+    return strstr(f->data, "\nProtocol: ISO15693") ? SniffProtocol15693 : SniffProtocol14443A;
+}
+
 /* Typed names first, from A to Z, then dates with the newest first. */
 static bool sniff_file_before(const char* a, const char* b) {
     return a[0] > '9' && b[0] > '9' ? strcasecmp(a, b) < 0 : strcmp(a, b) > 0;

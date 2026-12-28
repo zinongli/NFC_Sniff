@@ -14,7 +14,7 @@ static const SniffDecoder* sniff_decoder;
 static const SniffDecoderHost sniff_decoder_host = {
     .append = sniff_log_append_data,
     .get = sniff_log_get,
-    .validate = sniff_log_validate};
+    .mark = sniff_log_mark};
 
 void* sniff_decoder_load(const char* path) {
     FlipperApplication* plugin =
@@ -61,4 +61,17 @@ bool sniff_packed_stream_finish(SniffPackedStream* stream) {
 }
 bool sniff_packed_stream_validate(SniffPackedStream* stream) {
     return sniff_decoder->validate(stream);
+}
+bool sniff_log_validate(SniffLog* log) {
+    return sniff_decoder->validate_log(log);
+}
+unsigned sniff_log_login_step(const SniffLog* log, size_t index, const SniffLogView* view) {
+    return sniff_decoder->login_step(log, index, view);
+}
+void sniff_log_title(
+    const SniffLog* log,
+    size_t index,
+    const SniffLogView* view,
+    char title[SNIFF_TITLE_BYTES]) {
+    sniff_decoder->title(log, index, view, title);
 }

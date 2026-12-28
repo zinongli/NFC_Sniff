@@ -2,7 +2,7 @@
 #include "sniff_decoder.h"
 #include <flipper_application/flipper_application.h>
 
-/* The plugin's side of sniff_decoder.h, the same for every decoder. */
+/* The plugin's side of sniff_decoder.h, the same for every protocol. */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("Os")
 #endif
@@ -18,8 +18,8 @@ bool sniff_log_append_data(SniffLog* log, const SniffLogView* view) {
 bool sniff_log_get(const SniffLog* log, size_t index, SniffLogView* view) {
     return sniff_host->get(log, index, view);
 }
-bool sniff_log_validate(SniffLog* log) {
-    return sniff_host->validate(log);
+void sniff_log_mark(SniffLog* log, size_t index, SniffIntegrity crc, SniffIntegrity bcc) {
+    sniff_host->mark(log, index, crc, bcc);
 }
 
 static const SniffDecoder sniff_plugin = {
@@ -30,7 +30,10 @@ static const SniffDecoder sniff_plugin = {
     .feed = sniff_packed_stream_feed,
     .gap = sniff_packed_stream_gap,
     .finish = sniff_packed_stream_finish,
-    .validate = sniff_packed_stream_validate};
+    .validate = sniff_packed_stream_validate,
+    .validate_log = sniff_log_validate,
+    .login_step = sniff_log_login_step,
+    .title = sniff_log_title};
 
 const FlipperAppPluginDescriptor* sniff_plugin_entry(void) {
     static const FlipperAppPluginDescriptor descriptor = {

@@ -66,6 +66,7 @@ struct SniffUi {
     TextInput* input; /* only while the user types a name */
     ValidatorIsFile* validator;
     char name[23]; /* 22 letters, like the NFC app: they fit in the list */
+    SniffProtocol protocol; /* chosen last */
     bool low_memory;
 };
 
@@ -266,11 +267,11 @@ static const char sniff_about_text[] = "\e#NFC Sniff V" FAP_VERSION "\n"
                                        "read as text on a computer.\n"
                                        "It currently supports ISO\n"
                                        "14443A at the standard 106\n"
-                                       "kbit/s. Please leave pin 5 on\n"
-                                       "the Flipper's header\n"
-                                       "disconnected while sniffing,\n"
-                                       "because the app uses it\n"
-                                       "internally.\n"
+                                       "kbit/s, and ISO 15693. Please\n"
+                                       "leave pin 5 on the Flipper's\n"
+                                       "header disconnected while\n"
+                                       "sniffing, because the app\n"
+                                       "uses it internally.\n"
                                        "\n"
                                        "\e*Credit\n"
                                        "This app is largely inspired by\n"
@@ -391,7 +392,7 @@ static bool sniff_input_capture(InputEvent* event, void* context) {
     if(saved && event->key != InputKeyRight) return true;
     if(event->key == InputKeyOk) {
         sniff_ui_state(ui, SniffBusy);
-        ui->actions->record(ui->context);
+        ui->actions->record(ui->context, ui->protocol);
     } else if(event->key == InputKeyLeft) {
         sniff_name_open(ui);
     } else if(event->key == InputKeyRight) {
@@ -407,7 +408,8 @@ static bool sniff_input_capture(InputEvent* event, void* context) {
 }
 
 static const char* const sniff_menu_start[] = {"Sniff", "Saved", "About"};
-static const char* const sniff_menu_protocol[] = {"ISO 14443A"};
+static const char* const sniff_menu_protocol[] =
+    {[SniffProtocol14443A] = "ISO 14443A", [SniffProtocol15693] = "ISO 15693"};
 
 /* 122 x 8 pixels, plus ticks two pixels above and below. Every 4 pixels are 2 KB: solid
  * blocks up to the smallest ring the app accepts, dither for what is nice to have.
@@ -460,7 +462,7 @@ static void sniff_draw_menu(Canvas* canvas, void* model_ptr) {
     const size_t count = model->protocol ? COUNT_OF(sniff_menu_protocol) :
                                            COUNT_OF(sniff_menu_start);
     for(size_t i = 0; i < count; i++) {
-        const int32_t y = model->protocol ? 17 : 23 + 14 * i; /* one protocol so far */
+        const int32_t y = model->protocol ? 17 + 16 * i : 23 + 14 * i;
         canvas_set_color(canvas, ColorBlack);
         if(i == model->at) {
             elements_slightly_rounded_box(canvas, 0, y, 128, model->protocol ? 14 : 13);
@@ -478,13 +480,15 @@ static bool sniff_input_menu(InputEvent* event, void* context) {
         ui->menu,
         SniffMenuModel * model,
         {
-            if(event->key == InputKeyOk)
+            const unsigned count = model->protocol ? COUNT_OF(sniff_menu_protocol) :
+                                                     COUNT_OF(sniff_menu_start);
+            if(event->key == InputKeyOk) {
                 scene = model->protocol ? SniffSceneCapture : SniffSceneProtocol + model->at;
-            else if(!model->protocol && event->key == InputKeyDown)
-                model->at = (model->at + 1U) % COUNT_OF(sniff_menu_start);
-            else if(!model->protocol && event->key == InputKeyUp)
-                model->at =
-                    (model->at + COUNT_OF(sniff_menu_start) - 1U) % COUNT_OF(sniff_menu_start);
+                if(model->protocol) ui->protocol = model->at;
+            } else if(event->key == InputKeyDown)
+                model->at = (model->at + 1U) % count;
+            else if(event->key == InputKeyUp)
+                model->at = (model->at + count - 1U) % count;
         },
         true);
     if(scene >= 0) view_dispatcher_send_custom_event(ui->views, scene);
@@ -503,14 +507,13 @@ static bool sniff_scene_menu_event(void* context, SceneManagerEvent event) {
 
 static void sniff_show_menu(SniffUi* ui, bool protocol) {
     /* The start menu remembers the scene it opened last, 0 at launch. */
-    const uint32_t last = protocol ? 0 :
-                                     scene_manager_get_scene_state(ui->scenes, SniffSceneStart);
+    const uint32_t last = scene_manager_get_scene_state(ui->scenes, SniffSceneStart);
     with_view_model(
         ui->menu,
         SniffMenuModel * model,
         {
             model->protocol = protocol;
-            model->at = last ? last - SniffSceneProtocol : 0;
+            model->at = protocol ? ui->protocol : last ? last - SniffSceneProtocol : 0;
         },
         true);
     view_dispatcher_switch_to_view(ui->views, SniffViewMenu);
@@ -528,10 +531,10 @@ static void sniff_scene_capture_enter(void* context) {
     SniffUi* ui = context;
     if(!ui->low_memory) {
         sniff_ui_state(ui, SniffBusy);
-        sniff_ui_files(ui, NULL, 0);
+        sniff_ui_files(ui, NULL, 0, 0);
     }
     view_dispatcher_switch_to_view(ui->views, SniffViewCapture);
-    if(!ui->low_memory) ui->actions->record(ui->context);
+    if(!ui->low_memory) ui->actions->record(ui->context, ui->protocol);
 }
 
 static void sniff_scene_saved_enter(void* context) {
@@ -594,7 +597,8 @@ static bool sniff_ui_custom_event(void* context, uint32_t event) {
 
 static bool sniff_ui_back_event(void* context) {
     SniffUi* ui = context;
-    return scene_manager_handle_back_event(ui->scenes);
+    /* Without a buffer there is nothing to go back to: leave the app. */
+    return !ui->low_memory && scene_manager_handle_back_event(ui->scenes);
 }
 
 SniffUi* sniff_ui_alloc(const SniffUiActions* actions, void* context) {
@@ -675,14 +679,18 @@ void sniff_ui_trace(SniffUi* ui, const SniffLog* log, const char* summary) {
         false);
 }
 
-void sniff_ui_files(SniffUi* ui, const char (*names)[SNIFF_NAME_BYTES], size_t count) {
+void sniff_ui_files(
+    SniffUi* ui,
+    const char (*names)[SNIFF_NAME_BYTES],
+    size_t count,
+    size_t selected) {
     with_view_model(
         ui->capture,
         SniffModel * model,
         {
             model->files = names;
             model->file_count = count;
-            model->file = 0;
+            model->file = selected < count ? selected : 0;
         },
         false);
 }
