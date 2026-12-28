@@ -3,6 +3,8 @@
 #include <limits.h>
 #include <string.h>
 
+/* ISO 14443A live decoder at 106 kbit/s: from samples to messages. */
+
 /* FBT debug FAPs default to -Og. The decoder has to keep up with live traffic,
  * so it is always optimized. */
 #if defined(__GNUC__) && !defined(__clang__)
@@ -458,8 +460,11 @@ static bool next_pause(PauseScan* scan, uint32_t* center2) {
     return false;
 }
 
-static int64_t rounded_div(int64_t n, int64_t d) {
-    return n < 0 ? -((-n + d / 2) / d) : (n + d / 2) / d;
+/* Exact n / d for n below 2^43 and d below 2^21, in two 32-bit steps: a 64-bit
+ * division would link a 700 byte helper and take longer. */
+static uint32_t divide(uint64_t n, uint32_t d) {
+    const uint32_t high = n >> 11;
+    return ((high / d) << 11) + ((high % d) << 11 | ((uint32_t)n & 2047U)) / d;
 }
 
 /* Genuine parity errors or uncertain timing get the full search instead. CRC
@@ -626,7 +631,7 @@ SNIFF_COLD static CardLock live_card_prefix(SniffPackedStream* s, bool* current,
 
 static void live_card_trial(SniffPackedStream* s, CardLock lock, uint32_t symbols) {
     frame_init(&s->frame, s->payload);
-    const uint32_t step = NATIVE_ETU + (int32_t)((int64_t)NATIVE_ETU * lock.ppm / 1000000);
+    const uint32_t step = NATIVE_ETU + (int32_t)NATIVE_ETU * lock.ppm / 1000000;
     card_trial(
         &s->in,
         s->last,
@@ -822,7 +827,7 @@ SNIFF_COLD static void live_reader_short(
      * under one sample of drift, so finer clock steps repeat the same grid. */
     NativeFrame best = {0};
     for(int ppm = -1000; ppm <= 1000; ppm += 500) {
-        const uint32_t step = NATIVE_ETU + (int32_t)((int64_t)NATIVE_ETU * ppm / 1000000);
+        const uint32_t step = NATIVE_ETU + (int32_t)NATIVE_ETU * ppm / 1000000;
         for(int offset = -8; offset <= 8; offset++) {
             NativeFrame trial = live_reader_trial(s, centers, count, step, offset);
             if(prefix && trial.size >= 8U) trial.partial = false;
@@ -844,13 +849,16 @@ static void live_reader_pause(SniffPackedStream* s, uint32_t center) {
         return;
     }
     const int64_t n = ((int64_t)center - s->reader_base) * 65536 - s->reader_phase;
-    const int64_t q = rounded_div(n, s->step);
-    if(q < 0 || q / 2 > (int64_t)SNIFF_LONG_FRAME_BYTES * 9U + 1U) {
+    /* Nearest half bit slot; none before the first or after the longest frame. */
+    const uint64_t rounded = n + s->step / 2U;
+    if(n < 0 ? -n >= s->step - s->step / 2U :
+               rounded >= (uint64_t)s->step * (SNIFF_LONG_FRAME_BYTES * 18U + 4U)) {
         f->partial = s->done = true;
         return;
     }
-    const uint32_t slot = q / 2;
-    const int32_t error = n - q * s->step;
+    const uint32_t q = n < 0 ? 0U : divide(rounded, s->step);
+    const uint32_t slot = q / 2U;
+    const int32_t error = n - (int64_t)q * s->step;
     const uint32_t residual = (error < 0 ? -error : error) >> 12;
     f->ambiguous += residual > 96U;
     f->margin += residual < 160U ? 160U - residual : 0U;
@@ -1014,7 +1022,7 @@ SNIFF_COLD static void live_promote(SniffPackedStream* s) {
         const int64_t start = (int64_t)s->first * 65536 + lock.half_samples * 32768;
         s->whole = start > 0 ? (uint64_t)start >> 16 : 0;
         s->fraction = start > 0 ? (uint32_t)start & 65535U : 0;
-        s->step = NATIVE_ETU + (int32_t)((int64_t)NATIVE_ETU * lock.ppm / 1000000);
+        s->step = NATIVE_ETU + (int32_t)NATIVE_ETU * lock.ppm / 1000000;
         s->card_symbol = 0;
         frame_init(&s->frame, s->payload);
         s->stats->card_full_trials++;

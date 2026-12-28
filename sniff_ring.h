@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define SNIFF_RING_SIZE     32768U /* smallest plan; below SNIFF_LIVE_RING_MIN it is only reported */
+#define SNIFF_RING_STEP     2048U /* try every size: a launch short of memory loses little */
 #define SNIFF_RING_MAX      61440U /* 60 KiB; DMA CNDTR cannot represent 65536 */
 /* Packed live refuses to run with less. Free memory at launch differs between
  * boots, so this is a hard limit rather than a silent, weaker capture. */

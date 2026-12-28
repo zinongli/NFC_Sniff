@@ -31,7 +31,8 @@ typedef struct {
     uint32_t decode_cycles; /* saturates */
 } SniffNativeStats;
 
-/* Live decoder for 2 MHz samples, eight per byte, first sample in bit 7. Uses no
+/* Every protocol has its own: protocols/<protocol>/<protocol>_decode.c.
+ * Live decoder for 2 MHz samples, eight per byte, first sample in bit 7. Uses no
  * heap or peripheral, only a malloc-aligned workspace. Feed only stable bytes.
  * Frames use absolute 2 MHz timestamps; gap() requires a fresh quiet interval.
  * Parity and CRC describe the received data: nothing is repaired. */
