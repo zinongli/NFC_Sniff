@@ -8,4 +8,4 @@ It currently supports ISO 14443A at the standard 106 kbit/s. Please leave pin 5 
 
 ## Credit
 
-This app is largely inspired by the work of [@noproto](https://github.com/noproto) and [@soeinova](https://github.com/soeinova) in the Fantasi firmware. This repo is more of a fork of [their first implementation of NFC sniffing on Flipper Zero](https://github.com/soeinova/Fantasi/blob/dev/platforms/flipper/rfid.c), with some tweaks here and there.
+This app is largely inspired by the work of [@noproto](https://github.com/noproto) and [@soeinova](https://github.com/soeinova) in the Fantasi firmware. This repo is more of a fork of [their first implementation of NFC sniffing on Flipper Zero](https://github.com/soeinova/Fantasi/blob/dev/platforms/flipper/rfid.c) ported into a FAP, with some tweaks here and there.
