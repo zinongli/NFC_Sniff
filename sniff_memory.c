@@ -2,6 +2,10 @@
 #include "sniff_memory.h"
 #include <string.h>
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("Os")
+#endif
+
 bool sniff_memory_plan(
     void* blocks[SniffMemoryCount],
     const size_t fixed[SniffMemoryCount],

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
-#include "sniff_stream.h"
+#include "sniff_names.h"
 
 #define SNIFF_SUMMARY_BYTES 96U
 
@@ -10,6 +10,7 @@ typedef enum {
     SniffRecording,
     SniffSaved, /* the picture after saving */
     SniffDone, /* summary of the trace */
+    SniffFiles, /* saved traces */
     SniffList,
     SniffMessage,
 } SniffState;
@@ -20,7 +21,10 @@ typedef struct SniffUi SniffUi;
 typedef struct {
     void (*record)(void* context);
     void (*stop)(void* context); /* ask a running capture to end */
-    void (*save)(void* context);
+    void (*suggest)(void* context, char* name, size_t size); /* a name to save as */
+    void (*save)(void* context, const char* name); /* the name stays until SniffDone */
+    void (*list)(void* context); /* ends in sniff_ui_files() and SniffFiles */
+    void (*open)(void* context, size_t file); /* ends in sniff_ui_trace() and SniffDone */
 } SniffUiActions;
 
 SniffUi* sniff_ui_alloc(const SniffUiActions* actions, void* context);
@@ -37,6 +41,8 @@ void sniff_ui_message(
 /* Up to three summary lines, and the trace the user may look through (NULL: none).
  * The log may only change while the state is SniffBusy or SniffRecording. */
 void sniff_ui_trace(SniffUi* ui, const SniffLog* log, const char* summary);
+/* Names of the saved traces. They must stay until the state is SniffBusy again. */
+void sniff_ui_files(SniffUi* ui, const char (*names)[SNIFF_NAME_BYTES], size_t count);
 /* Before sniff_ui_run(): the capture ring this launch got, for the menu title. Below
  * SNIFF_LIVE_RING_MIN the restart advice is shown instead of the menu. */
 void sniff_ui_buffer(SniffUi* ui, uint32_t ring_kib);

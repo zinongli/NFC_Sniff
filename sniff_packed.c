@@ -5,6 +5,12 @@
 #include <stm32wbxx_ll_dmamux.h>
 #include <string.h>
 
+/* The speed is in the decoder and the ring copy, both in other files. Keep the rest
+ * small so the capture ring can be larger. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("Os")
+#endif
+
 #define PACKED_PB3           (1U << 3)
 #define PACKED_PB3_MODE_MASK (3U << 6)
 #define PACKED_PB3_AF_MASK   (15U << 12)
@@ -69,7 +75,7 @@ uint64_t sniff_packed_cursor_update(
      * resolves missed circular laps; it is never the raw write cursor. */
     const uint32_t expected = (cycles - c->cycles) >> 8;
     if(expected > delta + capacity / 2U)
-        delta += ((expected - delta + capacity / 2U) / capacity) * capacity;
+        delta += ((expected - (uint32_t)delta + capacity / 2U) / capacity) * capacity;
     c->total += delta;
     c->write_pos = position;
     c->cycles = cycles;

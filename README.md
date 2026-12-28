@@ -2,7 +2,7 @@
 
 ## What it does
 
-NFC Sniff eavesdrops the conversation between a reader and a tag without participating in it. Start it, hold the Flipper Zero near the two, and press OK when the reader and the tag are done. It saves the trace into a .txt file.
+NFC Sniff eavesdrops the conversation between a reader and a tag without participating in it. Start it, hold the Flipper Zero near the two, and press OK when the reader and the tag are done. It saves the trace into a .sniff file, which you can open again under Saved, or read as text on a computer.
 
 It currently supports ISO 14443A at the standard 106 kbit/s. Please leave pin 5 on the Flipper's header disconnected while sniffing, because the app uses it internally.
 

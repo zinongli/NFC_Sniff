@@ -3,6 +3,7 @@
 #include "sniff_stream.h"
 
 #define SNIFF_TITLE_BYTES 24U
+#define SNIFF_NAME_BYTES  64U /* name of a saved trace, without its extension */
 
 /* Position in a MIFARE Classic login: 1 card nonce, 2 reader answer, 3 card
  * answer, 4 anything encrypted after it. 0 means the message is not part of one.

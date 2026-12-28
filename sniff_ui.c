@@ -6,9 +6,11 @@
 #include <furi.h>
 #include <gui/elements.h>
 #include <gui/gui.h>
+#include <gui/modules/text_input.h>
 #include <gui/modules/widget.h>
 #include <gui/scene_manager.h>
 #include <gui/view_dispatcher.h>
+#include <storage/storage.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -19,15 +21,17 @@
 
 typedef enum {
     SniffSceneStart,
-    SniffSceneProtocol,
-    SniffSceneCapture,
+    SniffSceneProtocol, /* the main menu opens this and the next two, in this order */
+    SniffSceneSaved,
     SniffSceneAbout,
+    SniffSceneCapture,
     SniffSceneCount
 } SniffScene;
 typedef enum {
     SniffViewMenu,
     SniffViewCapture,
-    SniffViewAbout
+    SniffViewAbout,
+    SniffViewName
 } SniffViewId;
 
 typedef struct {
@@ -38,6 +42,9 @@ typedef struct {
     char summary[SNIFF_SUMMARY_BYTES];
     const SniffLog* log; /* trace on show, NULL if none */
     uint16_t at; /* selected message */
+    const char (*files)[SNIFF_NAME_BYTES]; /* saved traces, NULL after a capture */
+    uint16_t file_count;
+    uint16_t file; /* selected one */
     uint16_t row; /* first visible line of that message */
 } SniffModel;
 
@@ -56,6 +63,9 @@ struct SniffUi {
     View* menu; /* shared by both menu scenes */
     View* capture;
     Widget* about;
+    TextInput* input; /* only while the user types a name */
+    ValidatorIsFile* validator;
+    char name[23]; /* 22 letters, like the NFC app: they fit in the list */
     bool low_memory;
 };
 
@@ -67,22 +77,30 @@ static size_t sniff_message_rows(size_t size) {
     return (size + SNIFF_HEX_BYTES - 1U) / SNIFF_HEX_BYTES + 1U; /* the time first */
 }
 
-/* Draws from the trace itself. A stock submenu would copy every title. */
+/* Saved traces, or the messages of one. Draws from the originals: a stock submenu
+ * would copy every title. */
 static void sniff_draw_list(Canvas* canvas, const SniffModel* model) {
-    const size_t count = model->log->count;
-    size_t top = model->at ? model->at - 1U : 0;
+    const bool files = model->state == SniffFiles;
+    const size_t count = files ? model->file_count : model->log->count;
+    const size_t at = files ? model->file : model->at;
+    if(!count) canvas_draw_str(canvas, 5, 12, "No saved traces");
+    size_t top = at ? at - 1U : 0;
     if(top + SNIFF_LIST_ROWS > count) top = count > SNIFF_LIST_ROWS ? count - SNIFF_LIST_ROWS : 0;
     for(size_t i = top; i < count && i < top + SNIFF_LIST_ROWS; i++) {
+        const int32_t y = (i - top) * 16U;
+        canvas_set_color(canvas, ColorBlack);
+        if(i == at) {
+            elements_slightly_rounded_box(canvas, 0, y + 1, 123, 14);
+            canvas_set_color(canvas, ColorWhite);
+        }
+        if(files) {
+            canvas_draw_str(canvas, 5, y + 12, model->files[i]);
+            continue;
+        }
         SniffLogView f;
         char title[SNIFF_TITLE_BYTES];
         if(!sniff_log_get(model->log, i, &f)) break;
         sniff_log_title(model->log, i, &f, title);
-        const int32_t y = (i - top) * 16U;
-        canvas_set_color(canvas, ColorBlack);
-        if(i == model->at) {
-            elements_slightly_rounded_box(canvas, 0, y + 1, 123, 14);
-            canvas_set_color(canvas, ColorWhite);
-        }
         canvas_draw_str(
             canvas,
             5,
@@ -92,7 +110,7 @@ static void sniff_draw_list(Canvas* canvas, const SniffModel* model) {
                                  "!");
         canvas_draw_str(canvas, 18, y + 12, title);
     }
-    elements_scrollbar(canvas, model->at, count);
+    if(count) elements_scrollbar(canvas, at, count);
 }
 
 static void sniff_draw_message(Canvas* canvas, const SniffModel* model) {
@@ -117,13 +135,11 @@ static void sniff_draw_message(Canvas* canvas, const SniffModel* model) {
         const size_t row = model->row + line;
         const int32_t y = 20 + line * 10;
         if(!row) {
-            const uint32_t us = (uint32_t)(f.start % 2000000U) / 2U;
+            /* 2 MHz samples: 2000000 is 15625 * 128. A 64-bit division costs 700 bytes. */
+            const uint32_t part = f.start >> 7;
+            const uint32_t us = ((part % 15625U) << 7 | ((uint32_t)f.start & 127U)) / 2U;
             int n = snprintf(
-                text,
-                sizeof(text),
-                "%lu.%06lu s",
-                (unsigned long)(f.start / 2000000U),
-                (unsigned long)us);
+                text, sizeof(text), "%lu.%06lu s", (unsigned long)part / 15625U, (unsigned long)us);
             /* Time since the message before it ended */
             if(model->at && sniff_log_get(model->log, model->at - 1U, &before) &&
                f.start >= before.end)
@@ -214,12 +230,15 @@ static void sniff_draw_capture(Canvas* canvas, void* model_ptr) {
     case SniffDone:
         elements_multiline_text_aligned(canvas, 0, 11, AlignLeft, AlignTop, model->summary);
         canvas_draw_str(canvas, 0, 50, model->note);
-        elements_button_left(canvas, "Save");
-        elements_button_center(canvas, "Again");
+        if(!model->files) {
+            elements_button_left(canvas, "Save");
+            elements_button_center(canvas, "Again");
+        }
         if(model->log) elements_button_right(canvas, "Detail");
         canvas_set_font(canvas, FontPrimary);
         canvas_draw_str(canvas, 0, 8, model->title);
         break;
+    case SniffFiles:
     case SniffList:
         sniff_draw_list(canvas, model);
         break;
@@ -240,8 +259,10 @@ static const char sniff_about_text[] = "\e#NFC Sniff V" FAP_VERSION "\n"
                                        "hold the Flipper Zero near the\n"
                                        "two, and press OK when the\n"
                                        "reader and the tag are done.\n"
-                                       "It saves the trace into a .txt\n"
-                                       "file.\n"
+                                       "It saves the trace into a\n"
+                                       ".sniff file, which you can\n"
+                                       "open again under Saved, or\n"
+                                       "read as text on a computer.\n"
                                        "It currently supports ISO\n"
                                        "14443A at the standard 106\n"
                                        "kbit/s. Please leave pin 5 on\n"
@@ -266,46 +287,82 @@ static SniffState sniff_ui_get_state(SniffUi* ui) {
     return state;
 }
 
-/* Moves around the trace. Holding a key repeats it. */
+/* Moves around the saved traces, or in one. Holding a key repeats it. */
 static bool sniff_input_trace(SniffUi* ui, const InputEvent* event, SniffState state) {
     if(event->type != InputTypeShort && event->type != InputTypeRepeat) return true;
-    const bool list = state == SniffList;
     const bool vertical = event->key == InputKeyUp || event->key == InputKeyDown;
     const bool forward = event->key == InputKeyDown || event->key == InputKeyRight;
-    if(event->key == InputKeyBack || event->key == InputKeyOk) {
-        if(event->type != InputTypeShort) return true;
-        if(event->key == InputKeyBack)
-            state = list ? SniffDone : SniffList;
-        else
-            state = SniffMessage;
-        if(!list && state == SniffMessage) return true;
-    }
+    const bool press = event->type == InputTypeShort;
+    int open = -1;
     with_view_model(
         ui->capture,
         SniffModel * model,
         {
-            const int32_t count = model->log->count;
-            if(event->key == InputKeyBack || event->key == InputKeyOk) {
-                model->state = state;
-                model->row = 0;
-            } else if(vertical && !list) {
+            uint16_t* const selected = state == SniffFiles ? &model->file : &model->at;
+            const int32_t count = state == SniffFiles ? model->file_count : model->log->count;
+            if(event->key == InputKeyBack) {
+                if(press) model->state = state == SniffList ? SniffDone : SniffList;
+            } else if(event->key == InputKeyOk) {
+                if(press && state == SniffList) {
+                    model->state = SniffMessage;
+                    model->row = 0;
+                } else if(press && state == SniffFiles && count) {
+                    model->state = SniffBusy;
+                    open = model->file;
+                }
+            } else if(vertical && state == SniffMessage) {
                 SniffLogView f;
                 sniff_log_get(model->log, model->at, &f);
                 if(!forward && model->row) model->row--;
                 if(forward && model->row + SNIFF_HEX_ROWS < sniff_message_rows(f.size))
                     model->row++;
-            } else {
-                /* Left and Right jump through the list, or turn to the next message. */
-                const int32_t step = list && !vertical ? 10 : 1;
-                int32_t at = model->at + (forward ? step : -step);
-                if(at < 0) at = model->at || event->type == InputTypeRepeat ? 0 : count - 1;
-                if(at >= count)
-                    at = model->at + 1 < count || event->type == InputTypeRepeat ? count - 1 : 0;
-                model->at = at;
+            } else if(count) {
+                /* Left and Right jump through a list, or turn to the next message. */
+                const int32_t step = state != SniffMessage && !vertical ? 10 : 1;
+                int32_t at = *selected + (forward ? step : -step);
+                if(at < 0) at = *selected || !press ? 0 : count - 1;
+                if(at >= count) at = *selected + 1 < count || !press ? count - 1 : 0;
+                *selected = at;
                 model->row = 0;
             }
         },
         true);
+    if(open >= 0) ui->actions->open(ui->context, open);
+    return true;
+}
+
+static void sniff_name_done(void* context) {
+    SniffUi* ui = context; /* the keyboard is still busy: leave it from the event */
+    view_dispatcher_send_custom_event(ui->views, 0);
+}
+
+static void sniff_name_open(SniffUi* ui) {
+    ui->actions->suggest(ui->context, ui->name, sizeof(ui->name));
+    ui->input = text_input_alloc();
+    ui->validator = validator_is_file_alloc_init(STORAGE_APP_DATA_PATH_PREFIX, ".sniff", NULL);
+    text_input_set_header_text(ui->input, "Name the trace");
+    text_input_set_validator(ui->input, validator_is_file_callback, ui->validator);
+    text_input_set_result_callback(
+        ui->input, sniff_name_done, ui, ui->name, sizeof(ui->name), true);
+    view_dispatcher_add_view(ui->views, SniffViewName, text_input_get_view(ui->input));
+    view_dispatcher_switch_to_view(ui->views, SniffViewName);
+}
+
+static void sniff_name_close(SniffUi* ui) {
+    view_dispatcher_remove_view(ui->views, SniffViewName);
+    text_input_free(ui->input);
+    validator_is_file_free(ui->validator);
+    ui->input = NULL;
+}
+
+/* A name was entered, or Back pressed. */
+static bool sniff_scene_capture_event(void* context, SceneManagerEvent event) {
+    SniffUi* ui = context;
+    if(!ui->input) return false;
+    if(event.type == SceneManagerEventTypeCustom) sniff_ui_state(ui, SniffBusy);
+    view_dispatcher_switch_to_view(ui->views, SniffViewCapture);
+    sniff_name_close(ui);
+    if(event.type == SceneManagerEventTypeCustom) ui->actions->save(ui->context, ui->name);
     return true;
 }
 
@@ -321,15 +378,21 @@ static bool sniff_input_capture(InputEvent* event, void* context) {
             ui->actions->stop(ui->context);
         return true;
     }
-    if(state == SniffList || state == SniffMessage) return sniff_input_trace(ui, event, state);
-    if(back) return false; /* previous scene */
+    const bool saved = scene_manager_get_current_scene(ui->scenes) == SniffSceneSaved;
+    if(back && (state == SniffFiles || (state == SniffDone && !saved)))
+        return false; /* previous scene */
+    if(state != SniffDone) return sniff_input_trace(ui, event, state);
     if(event->type != InputTypeShort) return true;
+    if(back) {
+        sniff_ui_state(ui, SniffFiles);
+        return true;
+    }
+    if(saved && event->key != InputKeyRight) return true;
     if(event->key == InputKeyOk) {
         sniff_ui_state(ui, SniffBusy);
         ui->actions->record(ui->context);
     } else if(event->key == InputKeyLeft) {
-        sniff_ui_state(ui, SniffBusy);
-        ui->actions->save(ui->context);
+        sniff_name_open(ui);
     } else if(event->key == InputKeyRight) {
         with_view_model(
             ui->capture,
@@ -342,17 +405,9 @@ static bool sniff_input_capture(InputEvent* event, void* context) {
     return true;
 }
 
-typedef struct {
-    const char* name;
-    SniffScene scene;
-} SniffMenuItem;
-static const SniffMenuItem sniff_menu_start[] = {
-    {"Sniff", SniffSceneProtocol},
-    {"About", SniffSceneAbout}};
-static const SniffMenuItem sniff_menu_protocol[] = {{"ISO 14443A", SniffSceneCapture}};
+static const char* const sniff_menu_start[] = {"Sniff", "Saved", "About"};
+static const char* const sniff_menu_protocol[] = {"ISO 14443A"};
 
-/* Drawn here instead of a stock submenu, to have room for the buffer gauge. There
- * is space for three items. */
 /* 122 x 8 pixels, plus ticks two pixels above and below. Every 4 pixels are 2 KB: solid
  * blocks up to the smallest ring the app accepts, dither for what is nice to have.
  * The ticks mark the ring this launch got. */
@@ -381,12 +436,14 @@ static void sniff_draw_gauge(Canvas* canvas, int32_t x, int32_t y, int32_t ring_
     canvas_draw_line(canvas, tick - 1, y + 9, tick + 1, y + 9);
 }
 
+/* Drawn here instead of a stock submenu, to have room for the buffer gauge: its three
+ * rows are lower and closer together than usual. */
 static void sniff_draw_menu(Canvas* canvas, void* model_ptr) {
     const SniffMenuModel* model = model_ptr;
     canvas_clear(canvas);
     if(model->protocol) {
         canvas_set_font(canvas, FontPrimary);
-        canvas_draw_str(canvas, 4, 12, "Select Protocol");
+        canvas_draw_str(canvas, 4, 11, "Select Protocol");
     } else {
         /* Free memory differs between launches: show the ring before the user sniffs. */
         char text[24];
@@ -398,17 +455,17 @@ static void sniff_draw_menu(Canvas* canvas, void* model_ptr) {
         sniff_draw_gauge(canvas, 3, 12, model->ring_kib);
     }
     canvas_set_font(canvas, FontSecondary);
-    const SniffMenuItem* items = model->protocol ? sniff_menu_protocol : sniff_menu_start;
+    const char* const* items = model->protocol ? sniff_menu_protocol : sniff_menu_start;
     const size_t count = model->protocol ? COUNT_OF(sniff_menu_protocol) :
                                            COUNT_OF(sniff_menu_start);
     for(size_t i = 0; i < count; i++) {
-        const int32_t y = 23 + 14 * i;
+        const int32_t y = model->protocol ? 17 : 23 + 14 * i; /* one protocol so far */
         canvas_set_color(canvas, ColorBlack);
         if(i == model->at) {
-            elements_slightly_rounded_box(canvas, 0, y, 128, 13);
+            elements_slightly_rounded_box(canvas, 0, y, 128, model->protocol ? 14 : 13);
             canvas_set_color(canvas, ColorWhite);
         }
-        canvas_draw_str(canvas, 6, y + 10, items[i].name);
+        canvas_draw_str(canvas, 6, y + (model->protocol ? 11 : 10), items[i]);
     }
 }
 
@@ -421,10 +478,12 @@ static bool sniff_input_menu(InputEvent* event, void* context) {
         SniffMenuModel * model,
         {
             if(event->key == InputKeyOk)
-                scene =
-                    (model->protocol ? sniff_menu_protocol : sniff_menu_start)[model->at].scene;
-            else if(!model->protocol && (event->key == InputKeyUp || event->key == InputKeyDown))
-                model->at ^= 1U; /* two items */
+                scene = model->protocol ? SniffSceneCapture : SniffSceneProtocol + model->at;
+            else if(!model->protocol && event->key == InputKeyDown)
+                model->at = (model->at + 1U) % COUNT_OF(sniff_menu_start);
+            else if(!model->protocol && event->key == InputKeyUp)
+                model->at =
+                    (model->at + COUNT_OF(sniff_menu_start) - 1U) % COUNT_OF(sniff_menu_start);
         },
         true);
     if(scene >= 0) view_dispatcher_send_custom_event(ui->views, scene);
@@ -442,13 +501,15 @@ static bool sniff_scene_menu_event(void* context, SceneManagerEvent event) {
 }
 
 static void sniff_show_menu(SniffUi* ui, bool protocol) {
+    /* The start menu remembers the scene it opened last, 0 at launch. */
+    const uint32_t last = protocol ? 0 :
+                                     scene_manager_get_scene_state(ui->scenes, SniffSceneStart);
     with_view_model(
         ui->menu,
         SniffMenuModel * model,
         {
             model->protocol = protocol;
-            model->at = !protocol && scene_manager_get_scene_state(ui->scenes, SniffSceneStart) ==
-                                         SniffSceneAbout;
+            model->at = last ? last - SniffSceneProtocol : 0;
         },
         true);
     view_dispatcher_switch_to_view(ui->views, SniffViewMenu);
@@ -464,9 +525,19 @@ static void sniff_scene_protocol_enter(void* context) {
 
 static void sniff_scene_capture_enter(void* context) {
     SniffUi* ui = context;
-    if(!ui->low_memory) sniff_ui_state(ui, SniffBusy);
+    if(!ui->low_memory) {
+        sniff_ui_state(ui, SniffBusy);
+        sniff_ui_files(ui, NULL, 0);
+    }
     view_dispatcher_switch_to_view(ui->views, SniffViewCapture);
     if(!ui->low_memory) ui->actions->record(ui->context);
+}
+
+static void sniff_scene_saved_enter(void* context) {
+    SniffUi* ui = context;
+    sniff_ui_state(ui, SniffBusy);
+    view_dispatcher_switch_to_view(ui->views, SniffViewCapture);
+    ui->actions->list(ui->context);
 }
 
 static void sniff_scene_about_enter(void* context) {
@@ -494,16 +565,19 @@ static void sniff_scene_no_exit(void* context) {
 static const AppSceneOnEnterCallback sniff_on_enter[SniffSceneCount] = {
     [SniffSceneStart] = sniff_scene_start_enter,
     [SniffSceneProtocol] = sniff_scene_protocol_enter,
+    [SniffSceneSaved] = sniff_scene_saved_enter,
     [SniffSceneCapture] = sniff_scene_capture_enter,
     [SniffSceneAbout] = sniff_scene_about_enter};
 static const AppSceneOnEventCallback sniff_on_event[SniffSceneCount] = {
     [SniffSceneStart] = sniff_scene_menu_event,
     [SniffSceneProtocol] = sniff_scene_menu_event,
-    [SniffSceneCapture] = sniff_scene_no_event,
+    [SniffSceneSaved] = sniff_scene_no_event,
+    [SniffSceneCapture] = sniff_scene_capture_event,
     [SniffSceneAbout] = sniff_scene_no_event};
 static const AppSceneOnExitCallback sniff_on_exit[SniffSceneCount] = {
     [SniffSceneStart] = sniff_scene_no_exit,
     [SniffSceneProtocol] = sniff_scene_no_exit,
+    [SniffSceneSaved] = sniff_scene_no_exit,
     [SniffSceneCapture] = sniff_scene_no_exit,
     [SniffSceneAbout] = sniff_scene_about_exit};
 static const SceneManagerHandlers sniff_scenes = {
@@ -560,6 +634,7 @@ void sniff_ui_run(SniffUi* ui) {
 }
 
 void sniff_ui_free(SniffUi* ui) {
+    if(ui->input) sniff_name_close(ui); /* closed from a computer meanwhile */
     view_dispatcher_remove_view(ui->views, SniffViewMenu);
     view_dispatcher_remove_view(ui->views, SniffViewCapture);
     view_dispatcher_remove_view(ui->views, SniffViewAbout);
@@ -595,6 +670,18 @@ void sniff_ui_trace(SniffUi* ui, const SniffLog* log, const char* summary) {
             strlcpy(model->summary, summary, sizeof(model->summary));
             model->log = log;
             model->at = 0;
+        },
+        false);
+}
+
+void sniff_ui_files(SniffUi* ui, const char (*names)[SNIFF_NAME_BYTES], size_t count) {
+    with_view_model(
+        ui->capture,
+        SniffModel * model,
+        {
+            model->files = names;
+            model->file_count = count;
+            model->file = 0;
         },
         false);
 }
