@@ -36,11 +36,6 @@ typedef struct {
 } SniffDmaCursor;
 
 typedef struct {
-    uint64_t start;
-    uint64_t end;
-} SniffLogPosition;
-
-typedef struct {
     /* Records grow up, 16-bit record offsets grow down in this same arena.
      * Record: flags8, start64, duration32, bits16, data, optional parity map.
      * Size is ceil(bits/8); good-parity records have no parity-map allocation. */
@@ -69,8 +64,6 @@ uint16_t sniff_log_free(const SniffLog* log);
 bool sniff_log_append_data(SniffLog* log, const SniffLogView* view);
 /* View pointers are valid only while the log is immutable. */
 bool sniff_log_get(const SniffLog* log, size_t index, SniffLogView* view);
-bool sniff_log_position(const SniffLog* log, size_t index, SniffLogPosition* position);
 /* Post-capture pass. Updates only CRC/BCC result bits, preserving raw bytes,
  * parity markers, times, gap/partial flags and storage consumption. */
 bool sniff_log_validate(SniffLog* log);
-const char* sniff_log_view_name(const SniffLog* log, size_t index, const SniffLogView* view);

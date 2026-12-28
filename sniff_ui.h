@@ -1,12 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
-#include <stdint.h>
+#include "sniff_stream.h"
+
+#define SNIFF_SUMMARY_BYTES 96U
 
 typedef enum {
     SniffLowMemory, /* no usable ring: only Back works */
     SniffBusy,
     SniffRecording,
-    SniffDone,
+    SniffSaved, /* the picture after saving */
+    SniffDone, /* summary of the trace */
+    SniffList,
+    SniffMessage,
 } SniffState;
 
 typedef struct SniffUi SniffUi;
@@ -29,5 +34,9 @@ void sniff_ui_message(
     SniffUi* ui,
     const char* title,
     const char* note); /* NULL keeps the old text */
-/* Before sniff_ui_run(): show the restart advice instead of the menu. */
-void sniff_ui_low_memory(SniffUi* ui, uint32_t ring_kib);
+/* Up to three summary lines, and the trace the user may look through (NULL: none).
+ * The log may only change while the state is SniffBusy or SniffRecording. */
+void sniff_ui_trace(SniffUi* ui, const SniffLog* log, const char* summary);
+/* Before sniff_ui_run(): the capture ring this launch got, for the menu title. Below
+ * SNIFF_LIVE_RING_MIN the restart advice is shown instead of the menu. */
+void sniff_ui_buffer(SniffUi* ui, uint32_t ring_kib);

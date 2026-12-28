@@ -7,15 +7,14 @@ bool sniff_memory_plan(
     const size_t fixed[SniffMemoryCount],
     const SniffAllocator* a,
     SniffMemoryStats* stats) {
-    const size_t rings[] = {SNIFF_RING_MAX, 49152U, 40960U, SNIFF_RING_SIZE};
     memset(blocks, 0, sizeof(void*) * SniffMemoryCount);
     memset(stats, 0, sizeof(*stats));
     stats->initial_heap = a->free_heap(a->context);
     stats->initial_block = a->max_block(a->context);
     const size_t extra = fixed[SniffMemoryLive] + fixed[SniffMemoryWorkspace];
-    for(size_t r = 0; r < sizeof(rings) / sizeof(rings[0]); r++) {
+    for(size_t ring = SNIFF_RING_MAX; ring >= SNIFF_RING_SIZE; ring -= SNIFF_RING_STEP) {
         const size_t sizes[] = {
-            rings[r] + 2U * SNIFF_GUARD_SIZE, fixed[SniffMemoryLive], fixed[SniffMemoryWorkspace]};
+            ring + 2U * SNIFF_GUARD_SIZE, fixed[SniffMemoryLive], fixed[SniffMemoryWorkspace]};
         /* Include conservative allocator overhead as well as service reserve. */
         if(a->free_heap(a->context) < sizes[0] + extra + SNIFF_HEAP_RESERVE + 256U) continue;
         /* Enumerate all six orders, starting with ring/log/workspace. The OFW
@@ -47,7 +46,7 @@ bool sniff_memory_plan(
                 stats->final_block = a->max_block(a->context);
                 if(stats->final_heap >= SNIFF_HEAP_RESERVE &&
                    stats->final_block >= SNIFF_BLOCK_RESERVE) {
-                    stats->ring_samples = rings[r];
+                    stats->ring_samples = ring;
                     return true;
                 }
             }

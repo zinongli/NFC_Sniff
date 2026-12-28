@@ -9,10 +9,12 @@
 #include <dolphin/dolphin.h>
 #include <lib/drivers/st25r3916.h>
 #include <storage/storage.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <string.h>
 #include "sniff_memory.h"
+#include "sniff_names.h"
 #include "sniff_packed.h"
 #include "sniff_ui.h"
 
@@ -325,19 +327,38 @@ static void sniff_finish_trace(SniffApp* app) {
 }
 
 static void sniff_show_result(SniffApp* app, bool ok) {
-    char title[24], note[32];
-    snprintf(title, sizeof(title), "%u frames", app->decoded ? app->log->count : 0U);
-    if(!ok) {
-        sniff_ui_message(app->ui, title, NULL); /* keep the note set where it failed */
-        return;
+    const SniffLog* log = app->log;
+    const SniffNativeStats* d = &app->native_stats;
+    char title[24], summary[SNIFF_SUMMARY_BYTES];
+    const unsigned count = app->decoded ? log->count : 0U;
+    snprintf(title, sizeof(title), "%u frames captured", count);
+    /* Encrypted messages have no readable CRC. Do not report them as damaged. */
+    unsigned bad = 0;
+    for(size_t i = 0; i < count; i++) {
+        SniffLogView f;
+        if(sniff_log_get(log, i, &f) && f.crc == SniffIntegrityDiff)
+            bad += !sniff_log_login_step(log, i, &f);
     }
-    if(!app->decoded)
-        strlcpy(note, "Trace check failed", sizeof(note));
-    else if(app->log->full)
-        strlcpy(note, "Trace full, stopped", sizeof(note));
-    else
-        strlcpy(note, "No data lost", sizeof(note));
-    sniff_ui_message(app->ui, title, note);
+    snprintf(
+        summary,
+        sizeof(summary),
+        "Reader %u, tag %u, %lu s\nCRC: %lu OK, %u wrong\nPartial: %lu   Buffer: %lu KB",
+        log->readers,
+        log->cards,
+        (unsigned long)app->packed_live.elapsed_ms / 1000U,
+        (unsigned long)d->crc_ok,
+        bad,
+        (unsigned long)d->partial_frames,
+        (unsigned long)app->ring_samples / 1024U);
+    sniff_ui_trace(app->ui, count ? log : NULL, summary);
+    /* After a failure keep the note set where it happened. */
+    sniff_ui_message(
+        app->ui,
+        title,
+        !ok           ? NULL :
+        !app->decoded ? "Trace check failed" :
+        log->full     ? "Trace full, stopped" :
+                        "No data lost");
 }
 
 static const char* sniff_stop_name(SniffStopReason reason) {
@@ -345,127 +366,95 @@ static const char* sniff_stop_name(SniffStopReason reason) {
     return reason <= SniffStopError ? names[reason] : "unknown";
 }
 
+/* Adds one formatted piece to the report. */
+static bool sniff_print(File* file, const char* format, ...) {
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    const int n = vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    return n > 0 && (size_t)n < sizeof(text) && storage_file_write(file, text, n) == (size_t)n;
+}
+
 static bool sniff_save_frames(File* file, const SniffLog* log) {
-    char line[192];
-    int n;
+    char title[SNIFF_TITLE_BYTES];
     bool ok = true;
     for(size_t i = 0; ok && i < log->count; i++) {
         SniffLogView frame;
-        SniffLogPosition stored;
-        if(!sniff_log_get(log, i, &frame) || !sniff_log_position(log, i, &stored)) {
-            ok = false;
-            break;
-        }
+        if(!sniff_log_get(log, i, &frame)) return false;
         const SniffLogView* f = &frame;
-        n = snprintf(
-            line,
-            sizeof(line),
+        sniff_log_title(log, i, f, title);
+        ok = sniff_print(
+            file,
             "%c sample=%llu..%llu bits=%u Pbad=%u CRC=%s BCC=%s partial=%u %s\n",
             f->direction,
-            (unsigned long long)stored.start,
-            (unsigned long long)stored.end,
+            (unsigned long long)f->start,
+            (unsigned long long)f->end,
             f->bits,
             f->parity_errors,
             sniff_integrity(f->crc),
             sniff_integrity(f->bcc),
             f->truncated,
-            sniff_log_view_name(log, i, f));
-        ok = n > 0 && (size_t)n < sizeof(line) && storage_file_write(file, line, n) == (size_t)n;
+            title);
         for(size_t j = 0; ok && j < f->size; j++) {
-            n = snprintf(
-                line,
-                sizeof(line),
+            ok = sniff_print(
+                file,
                 "%02X%s%s",
                 f->data[j],
                 (f->parity_bad && (f->parity_bad[j / 8] & (1U << (j % 8)))) ? "!" : "",
                 j + 1 == f->size ? "\n" : " ");
-            ok = storage_file_write(file, line, n) == (size_t)n;
         }
     }
     return ok;
 }
 
-static bool sniff_save_packed_live(SniffApp* app, File* file) {
-    const SniffPackedLiveStats* l = &app->packed_live;
-    const SniffNativeStats* d = &app->native_stats;
-    char text[512];
-    int n = snprintf(
-        text,
-        sizeof(text),
-        "continuous=1 circular_dma=1 sample_hz=2000000 raw_tail_only=1 "
-        "produced_bytes=%llu consumed_bytes=%llu discarded_bytes=%llu unprocessed_bytes=%llu "
-        "raw_start_sample=%llu timeline_valid=%u elapsed_ms=%lu stop=%s\n",
-        (unsigned long long)l->produced_bytes,
-        (unsigned long long)l->consumed_bytes,
-        (unsigned long long)l->discarded_bytes,
-        (unsigned long long)l->unprocessed_bytes,
-        (unsigned long long)l->raw_start_sample,
-        l->timeline_valid,
-        (unsigned long)l->elapsed_ms,
-        sniff_stop_name(l->stop_reason));
-    if(n <= 0 || (size_t)n >= sizeof(text) || storage_file_write(file, text, n) != (size_t)n)
-        return false;
-    n = snprintf(
-        text,
-        sizeof(text),
-        "overruns=%lu max_backlog_bytes=%lu backlog_limit_bytes=%lu "
-        "max_poll_cycles=%lu copy_cycles=%llu max_copy_cycles=%lu "
-        "decode_cycles=%llu decode_active_cycles=%llu max_feed_cycles=%lu feed_calls=%lu "
-        "feed_bytes=%u finish_cycles=%lu validate_cycles=%lu\n",
-        (unsigned long)l->overruns,
-        (unsigned long)l->max_backlog_bytes,
-        (unsigned long)l->backlog_limit_bytes,
-        (unsigned long)l->max_poll_cycles,
-        (unsigned long long)l->copy_cycles,
-        (unsigned long)l->max_copy_cycles,
-        (unsigned long long)l->decode_cycles,
-        (unsigned long long)l->active_decode_cycles,
-        (unsigned long)l->max_feed_cycles,
-        (unsigned long)l->feed_calls,
-        SNIFF_PACKED_FEED_BYTES,
-        (unsigned long)l->finish_cycles,
-        (unsigned long)l->validate_cycles);
-    if(n <= 0 || (size_t)n >= sizeof(text) || storage_file_write(file, text, n) != (size_t)n)
-        return false;
-    n = snprintf(
-        text,
-        sizeof(text),
-        "incremental_promotions=%lu resync_waits=%lu resync_resumes=%lu "
-        "resync_skipped_samples=%lu resync_waiting=%lu samples_saturated=%u\n"
-        "trace_frames=%u trace_full=%u trace_limited=%u trace_payload_bytes=%u\n",
-        (unsigned long)d->promotions,
-        (unsigned long)d->recovery_waits,
-        (unsigned long)d->recovery_resumes,
-        (unsigned long)d->recovery_skipped_samples,
-        (unsigned long)d->recovery_waiting,
-        l->produced_bytes > UINT32_MAX / 8U,
-        app->log->count,
-        app->log->full,
-        app->log->limited,
-        app->log->payload_bytes);
-    if(n <= 0 || (size_t)n >= sizeof(text) || storage_file_write(file, text, n) != (size_t)n)
-        return false;
+/* Prints name=value pairs from numbers that lie next to each other in memory:
+ * far less code than one printf argument each. */
+static bool sniff_print_numbers(File* file, const char* names, const void* values, size_t size) {
+    const uint8_t* value = values;
+    bool ok = true;
+    while(ok && *names) {
+        const int length = strcspn(names, " ");
+        uint64_t number = 0;
+        memcpy(&number, value, size); /* little endian */
+        value += size;
+        ok = sniff_print(file, "%.*s=%llu ", length, names, (unsigned long long)number);
+        names += length;
+        if(*names) names++;
+    }
+    return ok && sniff_print(file, "\n");
+}
+
+/* The name lists below follow the structures field by field. */
+_Static_assert(offsetof(SniffCaptureStats, dma_flags) == 5U * 4U, "Update the report names");
+_Static_assert(offsetof(SniffPackedStats, stop_status) == 9U * 4U, "Update the report names");
+_Static_assert(offsetof(SniffPackedLiveStats, elapsed_ms) == 8U * 8U, "Update the report names");
+_Static_assert(
+    offsetof(SniffPackedLiveStats, finish_cycles) == 8U * 8U + 9U * 4U,
+    "Update the report names");
+_Static_assert(offsetof(SniffNativeStats, decode_cycles) == 27U * 4U, "Update the report names");
+_Static_assert(offsetof(SniffMemoryStats, ring_samples) == 5U * 4U, "Update the report names");
+
+static bool sniff_save_losses(File* file, const SniffPackedLiveStats* l) {
     static const char* const causes[] = {"backlog", "copy", "stall", "hardware", "tail"};
-    for(unsigned i = 0; i < l->loss_count + (l->overruns ? 1U : 0U); i++) {
+    bool ok = true;
+    for(unsigned i = 0; ok && i < l->loss_count + (l->overruns ? 1U : 0U); i++) {
         const bool last = i == l->loss_count;
         const SniffPackedLoss* loss = last ? &l->last_loss : &l->losses[i];
-        n = snprintf(
-            text,
-            sizeof(text),
+        ok = sniff_print(
+            file,
             "packed_loss=%s%u sample=%llu skipped_bytes=%lu cause=%s\n",
             last ? "last/" : "",
             i + 1U,
             (unsigned long long)loss->sample,
             (unsigned long)loss->skipped_bytes,
             causes[loss->cause]);
-        if(n <= 0 || (size_t)n >= sizeof(text) || storage_file_write(file, text, n) != (size_t)n)
-            return false;
     }
-    return true;
+    return ok;
 }
 
 static bool sniff_save_packed_report(SniffApp* app, Storage* storage, uint32_t save_id) {
-    char path[100], text[768];
+    char path[100];
     snprintf(
         path,
         sizeof(path),
@@ -474,117 +463,76 @@ static bool sniff_save_packed_report(SniffApp* app, Storage* storage, uint32_t s
         (unsigned long)app->sequence);
     const SniffCaptureStats* c = &app->raw_stats;
     const SniffPackedStats* p = &app->packed_stats;
-    const int n = snprintf(
-        text,
-        sizeof(text),
-        "NFC Sniff V48 packed capture; mode=continuous; native 2MHz decoder\n"
-        "clock_hz=%u divider=%u sample_hz=%u first_sample=bit7\n"
-        "bytes=%lu samples=%lu capacity_bytes=%lu transferred_bytes=%lu\n"
-        "elapsed_cycles=%lu remaining=%lu dma_flags=%08lX spi_status_or=%08lX drained=%lu\n"
-        "complete=%u stopped=%u stable=%u guards=%u spi_restored=%u dma_restored=%u pins_held=%u tim2_off=%u\n"
-        "high=%lu edges=%lu max_run=%lu error=%s\n"
-        "round_trip=%u%u%u%u%u (0=pending 1=active 2=pass 3=fail)\n",
-        SNIFF_TIMER_HZ,
-        SNIFF_PACKED_DIV,
-        SNIFF_TIMER_HZ / SNIFF_PACKED_DIV,
-        (unsigned long)c->count,
-        (unsigned long)c->count * 8U,
-        (unsigned long)p->capacity_bytes,
-        (unsigned long)p->transferred_bytes,
-        (unsigned long)p->elapsed_cycles,
-        (unsigned long)c->remaining,
-        (unsigned long)c->dma_flags,
-        (unsigned long)p->spi_status,
-        (unsigned long)p->drained_bytes,
-        c->complete,
-        c->stopped,
-        c->stable,
-        c->guards,
-        p->spi_restored,
-        p->dma_restored,
-        p->pins_held,
-        p->tim2_untouched,
-        (unsigned long)c->high,
-        (unsigned long)c->edges,
-        (unsigned long)c->max_run,
-        c->error[0] ? c->error : "none",
-        app->checks[0],
-        app->checks[1],
-        app->checks[2],
-        app->checks[3],
-        app->checks[4]);
+    const SniffPackedLiveStats* l = &app->packed_live;
     File* file = storage_file_alloc(storage);
-    bool ok = n > 0 && (size_t)n < sizeof(text) &&
-              storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_NEW);
-    if(ok) ok = storage_file_write(file, text, n) == (size_t)n && storage_file_sync(file);
-    if(ok) ok = sniff_save_packed_live(app, file);
-    if(ok) {
-        const int extra = snprintf(
-            text,
-            sizeof(text),
-            "active_cr1=%08lX active_cr2=%08lX active_dma_ccr=%08lX active_dmamux=%08lX stop_sr=%08lX\n"
-            "clock_output=PB3_AF5 external_pin=5 nfc_sclk=PA5_high pb3_restored=%u\n",
-            (unsigned long)p->active_cr1,
-            (unsigned long)p->active_cr2,
-            (unsigned long)p->active_dma_ccr,
-            (unsigned long)p->active_dmamux,
-            (unsigned long)p->stop_status,
-            p->clock_pin_restored);
-        ok = extra > 0 && (size_t)extra < sizeof(text) &&
-             storage_file_write(file, text, extra) == (size_t)extra && storage_file_sync(file);
-    }
-    if(ok) {
-        const SniffMemoryStats* m = &app->allocation;
-        const int extra = snprintf(
-            text,
-            sizeof(text),
-            "ring_bytes=%lu workspace_bytes=%lu "
-            "heap_before=%lu block_before=%lu heap_after=%lu block_after=%lu alloc_attempts=%lu\n",
-            (unsigned long)app->ring_samples,
-            (unsigned long)SNIFF_PACKED_STREAM_WORK_BYTES,
-            (unsigned long)m->initial_heap,
-            (unsigned long)m->initial_block,
-            (unsigned long)m->final_heap,
-            (unsigned long)m->final_block,
-            (unsigned long)m->attempts);
-        ok = extra > 0 && (size_t)extra < sizeof(text) &&
-             storage_file_write(file, text, extra) == (size_t)extra;
-    }
+    bool ok =
+        storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_NEW) &&
+        sniff_print(
+            file,
+            "NFC Sniff V49 packed capture; sample_hz=2000000 stop=%s error=%s\n"
+            "round_trip=%u%u%u%u%u (0=pending 1=active 2=pass 3=fail)\n"
+            "complete=%u stopped=%u stable=%u guards=%u timeline_valid=%u\n"
+            "restored spi=%u dma=%u pins=%u tim2=%u pb3=%u\n"
+            "trace_frames=%u trace_full=%u trace_limited=%u trace_payload_bytes=%u\n",
+            sniff_stop_name(l->stop_reason),
+            c->error[0] ? c->error : "none",
+            app->checks[0],
+            app->checks[1],
+            app->checks[2],
+            app->checks[3],
+            app->checks[4],
+            c->complete,
+            c->stopped,
+            c->stable,
+            c->guards,
+            l->timeline_valid,
+            p->spi_restored,
+            p->dma_restored,
+            p->pins_held,
+            p->tim2_untouched,
+            p->clock_pin_restored,
+            app->log->count,
+            app->log->full,
+            app->log->limited,
+            app->log->payload_bytes) &&
+        sniff_print_numbers(file, "bytes high edges max_run remaining dma_flags", c, 4) &&
+        sniff_print_numbers(
+            file,
+            "capacity_bytes transferred_bytes elapsed_cycles spi_status_or drained "
+            "active_cr1 active_cr2 active_dma_ccr active_dmamux stop_sr",
+            p,
+            4) &&
+        sniff_print_numbers(
+            file,
+            "produced_bytes consumed_bytes discarded_bytes unprocessed_bytes raw_start_sample "
+            "copy_cycles decode_cycles decode_active_cycles",
+            l,
+            8) &&
+        sniff_print_numbers(
+            file,
+            "elapsed_ms overruns max_backlog_bytes backlog_limit_bytes max_poll_cycles "
+            "max_copy_cycles max_feed_cycles feed_calls validate_cycles finish_cycles",
+            &l->elapsed_ms,
+            4) &&
+        sniff_save_losses(file, l) &&
+        sniff_print_numbers(
+            file,
+            "heap_before block_before heap_after block_after alloc_attempts ring_bytes",
+            &app->allocation,
+            4);
     if(ok && app->decoded) {
-        const SniffNativeStats* d = &app->native_stats;
-        const int n = snprintf(
-            text,
-            sizeof(text),
-            "decode=packed2m sample_divider=32 cycles=%lu workspace=%u\n"
-            "regions=%lu rejected=%lu reader=%lu card=%lu phase_trials=%lu ambiguous_bits=%lu\n"
-            "crc_ok=%lu crc_bad=%lu parity_bad=%lu partial_frames=%lu max_card_bytes=%lu frame_limits=%lu\n"
-            "reader_trials=%lu reader_fast=%lu reader_fallbacks=%lu reader_low_starts=%lu card_trials=%lu\n"
-            "card_fast=%lu card_fallbacks=%lu card_full_trials=%lu\n",
-            (unsigned long)d->decode_cycles,
-            SNIFF_PACKED_STREAM_WORK_BYTES,
-            (unsigned long)d->regions,
-            (unsigned long)d->rejected,
-            (unsigned long)d->reader_frames,
-            (unsigned long)d->card_frames,
-            (unsigned long)d->phase_trials,
-            (unsigned long)d->ambiguous_bits,
-            (unsigned long)d->crc_ok,
-            (unsigned long)d->crc_bad,
-            (unsigned long)d->parity_bad,
-            (unsigned long)d->partial_frames,
-            (unsigned long)d->max_card_bytes,
-            (unsigned long)d->frame_limits,
-            (unsigned long)d->reader_trials,
-            (unsigned long)d->reader_fast,
-            (unsigned long)d->reader_fallbacks,
-            (unsigned long)d->reader_low_starts,
-            (unsigned long)d->card_trials,
-            (unsigned long)d->card_fast,
-            (unsigned long)d->card_fallbacks,
-            (unsigned long)d->card_full_trials);
-        ok = n > 0 && (size_t)n < sizeof(text) && storage_file_write(file, text, n) == (size_t)n &&
-             sniff_save_frames(file, app->log) && storage_file_sync(file);
+        ok = sniff_print_numbers(
+                 file,
+                 "samples regions rejected reader card phase_trials reader_trials reader_fast "
+                 "reader_fallbacks card_trials card_fast card_fallbacks card_full_trials "
+                 "ambiguous_bits crc_ok crc_bad parity_bad partial_frames max_card_bytes "
+                 "frame_limits promotions decoder_feeds resync_waits resync_resumes "
+                 "resync_skipped_samples resync_waiting reader_low_starts cycles",
+                 &app->native_stats,
+                 4) &&
+             sniff_save_frames(file, app->log);
     }
+    ok = ok && storage_file_sync(file);
     ok = storage_file_close(file) && ok;
     storage_file_free(file);
     return ok;
@@ -651,7 +599,7 @@ static bool sniff_save_raw(SniffApp* app, Storage* storage, uint32_t save_id) {
 
 /* Worker is serial: capture always releases NFC/SPI before a Save command.
  * Never touch the SD bus during the transparent or DMA window. */
-static void sniff_save(SniffApp* app) {
+static bool sniff_save(SniffApp* app) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     storage_common_mkdir(storage, APP_DATA_PATH(""));
     const uint32_t save_id = furi_get_tick();
@@ -668,6 +616,7 @@ static void sniff_save(SniffApp* app) {
         raw_ok && report_ok ? "Saved" :
         raw_ok              ? "Trace save failed" :
                               "Save failed");
+    return raw_ok && report_ok;
 }
 
 static int32_t sniff_worker(void* context) {
@@ -676,7 +625,10 @@ static int32_t sniff_worker(void* context) {
     while(furi_message_queue_get(app->commands, &command, FuriWaitForever) == FuriStatusOk) {
         if(command == SniffCommandQuit) break;
         if(command == SniffCommandSave) {
-            sniff_save(app);
+            if(sniff_save(app)) {
+                sniff_ui_state(app->ui, SniffSaved);
+                furi_delay_ms(1000);
+            }
         } else {
             app->sequence++;
             const bool ok = sniff_round_trip(app);
@@ -720,8 +672,8 @@ int32_t sniff_app(void* context) {
     app->ui = sniff_ui_alloc(&actions, app);
     app->worker = furi_thread_alloc_ex("NfcSniffWorker", 4096, sniff_worker, app);
     /* After the UI has its memory, before any input is handled. */
-    if(!sniff_reserve_memory(app))
-        sniff_ui_low_memory(app->ui, app->allocation.ring_samples / 1024U);
+    sniff_reserve_memory(app);
+    sniff_ui_buffer(app->ui, app->allocation.ring_samples / 1024U);
     furi_thread_start(app->worker);
 
     sniff_ui_run(app->ui);

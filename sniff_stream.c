@@ -197,44 +197,6 @@ SNIFF_COLD bool sniff_log_get(const SniffLog* log, size_t i, SniffLogView* v) {
     return true;
 }
 
-SNIFF_COLD bool sniff_log_position(const SniffLog* log, size_t i, SniffLogPosition* position) {
-    memset(position, 0, sizeof(*position));
-    LogView view;
-    if(!log_view(log, i, &view)) return false;
-    position->start = view.start;
-    position->end = view.start + view.duration;
-    return true;
-}
-
-static SNIFF_COLD bool sniff_is_select(const uint8_t* d) {
-    return d[0] == 0x93 || d[0] == 0x95 || d[0] == 0x97;
-}
-
-SNIFF_COLD const char* sniff_log_view_name(const SniffLog* log, size_t i, const SniffLogView* f) {
-    if(f->direction == '!') return "Capture gap";
-    if(f->direction == 'R') {
-        if(f->bits == 7 && f->data[0] == 0x26) return "REQA";
-        if(f->bits == 7 && f->data[0] == 0x52) return "WUPA";
-        if(f->size >= 2 && sniff_is_select(f->data)) {
-            if(f->data[1] == 0x20) return "Anticollision";
-            if(f->data[1] == 0x70) return "Select";
-        }
-        if(f->size && f->data[0] == 0x30) return "Read";
-        if(f->size && f->data[0] == 0x50) return "Halt";
-        if(f->size && f->data[0] == 0xE0) return "RATS";
-        return "Reader frame";
-    }
-    if(i && f->size == 3) {
-        LogView p;
-        if(log_view(log, i - 1, &p) && (p.flags & 3U) == 1U && p.size == 9 &&
-           p.payload[1] == 0x70 && sniff_is_select(p.payload))
-            return "SAK";
-    }
-    if(f->bcc != SniffIntegrityNA) return "UID / BCC";
-    if(f->bits == 4) return "ACK / NAK";
-    return "Card frame";
-}
-
 SNIFF_COLD bool sniff_log_validate(SniffLog* log) {
     SniffLogView f, previous = {0};
     for(size_t i = 0; i < log->count; i++) {
