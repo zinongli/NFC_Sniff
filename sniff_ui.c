@@ -267,13 +267,13 @@ static const char sniff_about_text[] = "\e#NFC Sniff V" FAP_VERSION "\n"
                                        "read as text on a computer.\n"
                                        "It currently supports ISO\n"
                                        "14443A at the standard 106\n"
-                                       "kbit/s, and ISO 15693\n"
+                                       "kbit/s, ISO 15693\n"
                                        "including iCLASS (PicoPass)\n"
-                                       "cards. Please leave pin 5 on\n"
-                                       "the Flipper's header\n"
-                                       "disconnected while sniffing,\n"
-                                       "because the app uses it\n"
-                                       "internally.\n"
+                                       "cards, and FeliCa. Please\n"
+                                       "leave pin 5 on the Flipper's\n"
+                                       "header disconnected while\n"
+                                       "sniffing, because the app\n"
+                                       "uses it internally.\n"
                                        "\n"
                                        "\e*Credit\n"
                                        "This app is largely inspired by\n"
@@ -411,8 +411,10 @@ static bool sniff_input_capture(InputEvent* event, void* context) {
 }
 
 static const char* const sniff_menu_start[] = {"Sniff", "Saved", "About"};
-static const char* const sniff_menu_protocol[] =
-    {[SniffProtocol14443A] = "ISO 14443A", [SniffProtocol15693] = "ISO 15693"};
+static const char* const sniff_menu_protocol[] = {
+    [SniffProtocol14443A] = "ISO 14443A",
+    [SniffProtocol15693] = "ISO 15693",
+    [SniffProtocolFelica] = "FeliCa"};
 
 /* 122 x 8 pixels, plus ticks two pixels above and below. Every 4 pixels are 2 KB: solid
  * blocks up to the smallest ring the app accepts, dither for what is nice to have.

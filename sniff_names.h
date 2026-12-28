@@ -9,6 +9,7 @@
 typedef enum {
     SniffProtocol14443A,
     SniffProtocol15693,
+    SniffProtocolFelica,
     SniffProtocolCount
 } SniffProtocol;
 
